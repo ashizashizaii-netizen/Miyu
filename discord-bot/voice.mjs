@@ -857,7 +857,9 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
             timer = setTimeout(() => reject(new Error("Gemini Live connection timed out")), 20_000);
           })]);
           connected = true;
-          if (key === backupKey && backupKey !== liveKey) sendSwitchLog({ from: "primary", to: "secondary", stage: "Live Voice", reason: "Primary Live connection quota exhausted" });
+          const activeKey = key === liveKey ? "primary" : "secondary";
+          if (activeKey === "secondary") sendSwitchLog({ from: "primary", to: "secondary", stage: "Live Voice", reason: "Primary Live connection quota exhausted" });
+          sendSwitchLog({ from: "none", to: activeKey, stage: "Live Voice startup", reason: "Voice session connected; active key: " + activeKey });
           break;
         } catch (error) {
           if (state.closed) throw error;
