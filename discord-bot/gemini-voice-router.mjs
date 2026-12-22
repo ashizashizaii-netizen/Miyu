@@ -45,12 +45,14 @@ export function geminiTtsAudio(data) {
     .map(part => ({ data: part.data, mimeType: part.mime_type || "audio/wav" }));
 }
 
-export function createGeminiVoiceRouter({ apiKey, fetchImpl = fetch, now = Date.now, onUnavailable = () => {} }) {
+export function createGeminiVoiceRouter({ apiKey, backupApiKey = process.env.GEMINI_API_KEY_2, fetchImpl = fetch, now = Date.now, onUnavailable = () => {} }) {
+  const keys = [...new Set([apiKey, backupApiKey].filter(Boolean))];
+  const keyCooldowns = new Map();
   const cooldowns = new Map();
-  async function request(model, path, body, signal, timeoutMs = 45_000) {
+  async function requestWithKey(key, model, path, body, signal, timeoutMs = 45_000) {
     const response = await fetchImpl("https://generativelanguage.googleapis.com/v1beta/" + path, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
       body: JSON.stringify(body),
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
     });
@@ -67,6 +69,26 @@ export function createGeminiVoiceRouter({ apiKey, fetchImpl = fetch, now = Date.
       throw error;
     }
     return response.json();
+  }
+  async function request(model, path, body, signal, timeoutMs = 45_000) {
+    let lastQuotaError;
+    for (const key of keys) {
+      signal?.throwIfAborted();
+      if ((keyCooldowns.get(key) || 0) > now()) continue;
+      try {
+        const result = await requestWithKey(key, model, path, body, signal, timeoutMs);
+        keyCooldowns.delete(key);
+        return result;
+      } catch (error) {
+        if (!isLiveQuotaError(error)) throw error;
+        keyCooldowns.set(key, quotaRetryAt(error, now()));
+        lastQuotaError = error;
+      }
+    }
+    if (lastQuotaError) throw lastQuotaError;
+    const error = new Error("All Gemini API keys are cooling down");
+    error.status = 429;
+    throw error;
   }
   async function route(models, stage, task, signal) {
     let lastError, retryAt = Infinity;
