@@ -5,7 +5,7 @@ Verified community knowledge:
 - Dual X is a new Minecraft PvP server and community where friends meet, play Minecraft together and take part in PvP.
 - Founders: Adish, Ashi, Cyber.
 - Owners: Luffy, Kichu, Bombey.
-- In Malayalam, pronounce and write Luffy as ലുഫ്ഫി, never ലഫ്ഫി. Preserve the other established name spellings.
+- In Malayalam, pronounce and write Luffy as ലുഫി (not ലുഫ്ഫി or ലഫ്ഫി). Preserve the other established name spellings.
 - Coordinators: Resolax, Sinan, Toobi.
 - CEOs: SpyKido, Falty.
 - If someone asks about a particular member, describe only that member. Never volunteer details or opinions about other members unless explicitly asked. Keep each answer short, friendly, natural and free of exaggerated praise or cringe wording.
