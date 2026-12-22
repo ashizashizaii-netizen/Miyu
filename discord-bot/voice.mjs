@@ -148,12 +148,14 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
   const recognitionTimeoutMs = 20_000;
   const audit = createVoiceAudit({ onError: () => console.warn("Miyu private voice audit storage unavailable") });
   const liveKey = process.env.GEMINI_LIVE_API_KEY || apiKey;
+  const backupKey = process.env.GEMINI_API_KEY_2;
   const textModels = modelList(process.env.GEMINI_VOICE_TEXT_MODEL || process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
     process.env.GEMINI_VOICE_BACKUP_MODEL || "gemini-3.1-flash-lite");
   const ttsModels = modelList(process.env.GEMINI_TTS_MODEL || "gemini-3.8-flash-lite-tts",
     process.env.GEMINI_TTS_BACKUP_MODEL || "gemini-3.8-flash-tts");
   const router = createGeminiVoiceRouter({
     apiKey,
+    backupApiKey: backupKey,
     onUnavailable(stage, model, status) {
       const reason = typeof status === "number" ? "HTTP " + status : String(status);
       console.warn("Miyu Gemini " + stage + " unavailable:", model, reason);
@@ -166,7 +168,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
   console.log("Miyu voice build: wake-audit-v3; recognition models:", textModels.join(", "), "; live model:", liveModel);
   const safeLog = (label, error) => {
     const raw = String(error?.message ?? error ?? "");
-    console.warn(label, raw.split(apiKey).join("[redacted]").split(liveKey).join("[redacted]").slice(0, 250));
+    console.warn(label, [...new Set([apiKey, liveKey, backupKey].filter(Boolean))].reduce((value, key) => value.split(key).join("[redacted]"), raw).slice(0, 250));
     void logger.error(label.replace(/:$/, ""), "See hosting console for details.");
   };
   // Participant notices (including the consent disclosure) and any fallback
@@ -816,35 +818,41 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       } else {
       const { GoogleGenAI, Modality } = await import("@google/genai");
       if (state.closed) return;
-      const ai = new GoogleGenAI({ apiKey: liveKey, vertexai: false, httpOptions: { apiVersion: "v1beta" } });
-      const modelName = liveModel.replace(/^models\//, "");
+      const modelName = liveModel.replace(/^models\\//, "");
       console.log("Miyu connecting to Gemini Live:", modelName);
       void logger.info("Connecting to Gemini Live");
-      const connecting = ai.live.connect({
-        model: modelName,
+      for (const key of [...new Set([liveKey, backupKey].filter(Boolean))]) {
+        const ai = new GoogleGenAI({ apiKey: key, vertexai: false, httpOptions: { apiVersion: "v1beta" } });
+        let connected = false;
+        const connecting = ai.live.connect({
+          model: modelName,
         config: {
           responseModalities: [Modality.AUDIO],
           systemInstruction: MIYU_VOICE_INSTRUCTION + " If a user says your name alone or greets you, respond briefly and naturally; in Malayalam you may say പറഞ്ഞോളൂ or ഹലോ.",
           realtimeInputConfig: { automaticActivityDetection: { disabled: true } },
           speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } },
         },
-        callbacks: {
-          onmessage: msg => { try { receiveModel(state, msg); } catch (error) { safeLog("Miyu voice response failed:", error); end(state, "Invalid Gemini voice response."); } },
-          onerror: error => liveError(state, error, "Miyu Gemini Live error:"),
-          onclose: event => liveError(state, event, "Miyu Gemini Live closed:"),
-        },
-      });
-      let timer;
-      try {
-        // Close a connection that completes after a timeout/cancel.
-        void connecting.then(session => { if (state.closed || state.mode === "fallback") session.close(); }).catch(() => {});
-        state.live = await Promise.race([connecting, new Promise((_, reject) => {
-          timer = setTimeout(() => reject(new Error("Gemini Live connection timed out")), 20_000);
-        })]);
-      } catch (error) {
-        if (state.closed) throw error;
-        switchToFallback(state, error);
-      } finally { clearTimeout(timer); }
+          callbacks: {
+            onmessage: msg => { try { receiveModel(state, msg); } catch (error) { safeLog("Miyu voice response failed:", error); end(state, "Invalid Gemini voice response."); } },
+            onerror: error => { if (connected) liveError(state, error, "Miyu Gemini Live error:"); },
+            onclose: event => { if (connected) liveError(state, event, "Miyu Gemini Live closed:"); },
+          },
+        });
+        let timer;
+        try {
+          void connecting.then(session => { if (state.closed || state.mode === "fallback") session.close(); }).catch(() => {});
+          state.live = await Promise.race([connecting, new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error("Gemini Live connection timed out")), 20_000);
+          })]);
+          connected = true;
+          break;
+        } catch (error) {
+          if (state.closed) throw error;
+          if (isLiveQuotaError(error) && key !== backupKey && backupKey) continue;
+          switchToFallback(state, error);
+          break;
+        } finally { clearTimeout(timer); }
+      }
       if (state.closed) { state.live?.close(); return; }
       if (state.mode === "fallback") { state.live?.close(); state.live = undefined; }
       }
