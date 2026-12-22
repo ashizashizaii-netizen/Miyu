@@ -149,6 +149,17 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
   const audit = createVoiceAudit({ onError: () => console.warn("Miyu private voice audit storage unavailable") });
   const liveKey = process.env.GEMINI_LIVE_API_KEY || apiKey;
   const backupKey = process.env.GEMINI_API_KEY_2;
+  const switchLogChannelId = process.env.DISCORD_KEY_SWITCH_LOG_CHANNEL_ID;
+  const sendSwitchLog = ({ from, to, stage, reason }) => {
+    if (!/^\d{17,20}$/.test(switchLogChannelId || "")) return;
+    const content = `Gemini API key switch: ${from} -> ${to}\nService: ${stage}\nReason: ${reason}\nTime: ${new Date().toISOString()}`;
+    void (async () => {
+      try {
+        const channel = await client.channels.fetch(switchLogChannelId);
+        if (channel?.isTextBased() && typeof channel.send === "function") await channel.send({ content, allowedMentions: { parse: [] } });
+      } catch { console.warn("Miyu key switch log delivery failed (check channel permissions)."); }
+    })();
+  };
   const textModels = modelList(process.env.GEMINI_VOICE_TEXT_MODEL || process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
     process.env.GEMINI_VOICE_BACKUP_MODEL || "gemini-3.1-flash-lite");
   const ttsModels = modelList(process.env.GEMINI_TTS_MODEL || "gemini-3.8-flash-lite-tts",
@@ -156,6 +167,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
   const router = createGeminiVoiceRouter({
     apiKey,
     backupApiKey: backupKey,
+    onKeySwitch: sendSwitchLog,
     onUnavailable(stage, model, status) {
       const reason = typeof status === "number" ? "HTTP " + status : String(status);
       console.warn("Miyu Gemini " + stage + " unavailable:", model, reason);
@@ -845,6 +857,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
             timer = setTimeout(() => reject(new Error("Gemini Live connection timed out")), 20_000);
           })]);
           connected = true;
+          if (key === backupKey && backupKey !== liveKey) sendSwitchLog({ from: "primary", to: "secondary", stage: "Live Voice", reason: "Primary Live connection quota exhausted" });
           break;
         } catch (error) {
           if (state.closed) throw error;
