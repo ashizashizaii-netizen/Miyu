@@ -830,7 +830,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       } else {
       const { GoogleGenAI, Modality } = await import("@google/genai");
       if (state.closed) return;
-      const modelName = liveModel.replace(/^models\\//, "");
+      const modelName = liveModel.replace(/^models\//, "");
       console.log("Miyu connecting to Gemini Live:", modelName);
       void logger.info("Connecting to Gemini Live");
       for (const key of [...new Set([liveKey, backupKey].filter(Boolean))]) {
