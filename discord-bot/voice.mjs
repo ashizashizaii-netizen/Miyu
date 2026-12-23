@@ -220,7 +220,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         author: { name: "MIYU AI" },
         title: "Voice Control",
         description: stopped ? "This session has ended. Use `/join` to reconnect." :
-          "Say **Miyu** to talk.\n**Listen** shares mic audio and enables a 7-day private text audit. **Mute** stops both.\nRead **Privacy** before opting in.",
+          "Say **Miyu** to talk.\n**Listen** shares mic audio and display name with external AI for wake checks and enables a 7-day private text audit of direct calls. **Mute** stops both.\nRead **Privacy** before opting in.",
         color: stopped ? 0x656575 : 0x8b5cf6,
         ...(avatar ? { thumbnail: { url: avatar } } : {}),
         fields: [
@@ -845,7 +845,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     active = state;
     try {
       // Public disclosure before receiving audio. Joining opts in only the command user.
-      state.privacyNotice = await channel.send({embeds: [{ title: "Miyu · Privacy", color: 0x3498db, description: "Miyu AI voice is joining. /join, /listen or /unmute opts in to sending your own microphone audio and display name to Google Gemini. Other users are not listened to. Opted-in audio is sent to Google to check whether you say Miyu, even when you are not addressing the bot; it replies only if you call Miyu. Replies are audible in the call; if Live quota is exhausted, Google text/TTS models may be used. If Gemini TTS is unavailable, only the generated reply text (which may include your display name) may be sent to Microsoft Edge Read Aloud for speech; your microphone audio is never sent to Microsoft. If speech is unavailable, a text reply may appear in this voice channel chat. /mute stops your own input without disconnecting Miyu; /leave ends the call. No audio is saved by this bot. /listen, /unmute or the Listen button also consents to private quality-audit text of direct calls to Miyu for up to 7 days (no account IDs or audio, no ordinary conversation). Use /mute to stop both. /join alone does not opt you into the audit." }], allowedMentions: {parse: []}});
+      state.privacyNotice = await channel.send({embeds: [{ title: "Miyu · Voice Notice", color: 0x3498db, description: "Only opted-in mic audio and display names are sent to an external AI for wake-word checks, even when not calling Miyu. Listen also enables a private 7-day text audit of direct calls. Read **Privacy** in the control panel for details." }], allowedMentions: {parse: []}});
       state.privacyNoticeExpiresAt = Date.now() + 60_000;
       const privacyTimer = setTimeout(() => maybeDeletePrivacyNotice(state), 60_000);
       privacyTimer.unref?.();
@@ -1031,7 +1031,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
           return;
         }
         if (name === "privacy") {
-          await interaction.editReply({ embeds: [{ title: "Miyu · Privacy", color: 0x3498db, description: "Say **Miyu** to get a reply. /join, /listen or **Unmute / Listen** shares your microphone audio and display name with Google Gemini, including audio checked for the wake word even when not addressing Miyu. Replies are audible; generated text may be sent to Microsoft Edge for speech or appear here if speech fails. /listen or Unmute also enables private text audit of direct Miyu calls for up to 7 days, not ordinary conversation. No audio or account ID is stored by Miyu. **Mute** stops your input and audit." }], allowedMentions: { parse: [] } });
+          await interaction.editReply({ embeds: [{ title: "Miyu · Privacy", color: 0x3498db, description: "Say **Miyu** to talk. /join, /listen or /unmute opts in to sending your own microphone audio and display name to Google Gemini. Other users are not listened to. Opted-in audio is sent to Google to check whether you say Miyu, even when you are not addressing the bot; it replies only if you call Miyu. Replies are audible in the call; if Live quota is exhausted, Google text/TTS models may be used. If Gemini TTS is unavailable, only the generated reply text (which may include your display name) may be sent to Microsoft Edge Read Aloud for speech; your microphone audio is never sent to Microsoft. If speech is unavailable, a text reply may appear in this voice channel chat. /mute stops your own input without disconnecting Miyu; /leave ends the call. No audio is saved by this bot. /listen, /unmute or the Listen button also consents to private quality-audit text of direct calls to Miyu for up to 7 days (no account IDs or audio, no ordinary conversation). Use /mute or the Mute button to stop both. /join alone does not opt you into the audit." }], allowedMentions: { parse: [] } });
           return;
         }
         await handle(name, member, text => interaction.editReply(text));
