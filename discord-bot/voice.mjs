@@ -195,9 +195,14 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     console.warn(label, [...new Set([apiKey, liveKey, backupKey].filter(Boolean))].reduce((value, key) => value.split(key).join("[redacted]"), raw).slice(0, 250));
     void logger.error(label.replace(/:$/, ""), "See hosting console for details.");
   };
-  // Participant notices (including the consent disclosure) and any fallback
-  // AI text reply stay in the voice channel's own text chat, not Miyu Chat or Logs.
+  // Only participant-facing text (not operational logs) goes to voice chat.
   const notice = (state, text) => state.voiceChannel.send({ content: text, allowedMentions: { parse: [] } }).catch(() => {});
+  function maybeDeletePrivacyNotice(state) {
+    if (!state.privacyNotice || Date.now() < state.privacyNoticeExpiresAt || (!state.panel && !state.closed)) return;
+    const message = state.privacyNotice;
+    state.privacyNotice = undefined;
+    void message.delete().catch(() => logger.warn("Voice privacy notice auto-delete failed", "The notice could not be deleted."));
+  }
 
   function panelPayload(state) {
     const stopped = state.closed;
@@ -215,7 +220,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         author: { name: "MIYU AI" },
         title: "Voice Control",
         description: stopped ? "This session has ended. Use `/join` to reconnect." :
-          "Say **Miyu** before your question. **Unmute / Listen** shares audio with Google Gemini for name recognition and replies. If needed, generated reply text may be read aloud by Microsoft Edge. Direct calls to Miyu are saved as private text for up to 7 days after you select Listen, for quality improvement only. No audio or account ID is stored; ordinary conversation is excluded. **Mute** stops your input and audit.",
+          "Say **Miyu** to get a reply. /join, /listen or **Unmute / Listen** shares your microphone audio and display name with Google Gemini, including audio checked for the wake word even when not addressing Miyu. Replies are audible; generated text may be sent to Microsoft Edge for speech or appear here if speech fails. /listen or Unmute also enables private text audit of direct Miyu calls for up to 7 days, not ordinary conversation. No audio or account ID is stored by Miyu. **Mute** stops your input and audit.",
         color: stopped ? 0x656575 : 0x8b5cf6,
         ...(avatar ? { thumbnail: { url: avatar } } : {}),
         fields: [
@@ -243,6 +248,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     if (!channel || typeof channel.send !== "function" || state.closed) return;
     try {
       state.panel = await channel.send(panelPayload(state));
+      maybeDeletePrivacyNotice(state);
       if (state.closed) await state.panel.edit(panelPayload(state));
       else refreshPanel(state);
     } catch (error) {
@@ -285,7 +291,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       else end(state, "90 seconds of inactivity. Use /join to talk again.");
     }, IDLE_MS);
   }
-  function end(state, reason = "", announce = true) {
+  function end(state, reason = "") {
     if (!state || state.closed) return;
     state.closed = true;
     trace("session-ended", null, reason || "requested");
@@ -317,7 +323,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       if (state.connection?.state.status !== VoiceConnectionStatus.Destroyed) state.connection?.destroy();
     } catch {}
     void logger.info("Voice session ended", reason || "Call ended.");
-    if (reason && announce) void notice(state, "Miyu voice disconnected: " + reason);
+    maybeDeletePrivacyNotice(state);
   }
   function ready(state) {
     if (state.closed) return;
@@ -432,7 +438,6 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
               state.edgeBackupAnnounced = true;
               console.log("Miyu Edge TTS backup active");
               void logger.info("Edge TTS backup active", "Gemini produced the text reply; Microsoft Edge Read Aloud synthesized it.");
-              void notice(state, "Gemini TTS ലഭ്യമല്ലാത്തതിനാൽ താൽക്കാലികമായി മലയാളം Edge voice ഉപയോഗിക്കുന്നു.");
             }
             return;
           } catch (edgeError) {
@@ -451,7 +456,6 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     } catch (error) {
       if (!canReply(state, turn)) return;
       safeLog("Miyu fallback text failed:",error);
-      await notice(state, "Text API-യിലും ഇപ്പോൾ മറുപടി ലഭ്യമല്ല. കുറച്ച് കഴിഞ്ഞ് വീണ്ടും ശ്രമിക്കൂ.");
       if (canReply(state, turn)) ready(state);
     }
   }
@@ -465,7 +469,6 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     void logger.warn(quota ? "Gemini Live quota reached" : "Gemini Live unavailable", "Switched to Gemini audio/text and TTS fallback.");
     state.reconnectSoon = false;
     state.sayFallbackNotice = true;
-    void notice(state, liveFallbackNotice);
     clearTimeout(state.responseTimer);
     try { state.live?.close(); } catch {}
     state.live = undefined;
@@ -637,7 +640,6 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
           const httpStatus = error?.status || String(error?.message ?? "").match(/Gemini REST (\d{3})/i)?.[1];
           const reason = httpStatus ? "Gemini HTTP " + httpStatus : error?.name === "TimeoutError" ? "Recognition timed out" : "Recognition request failed";
           void logger.warn("Miyu wake-word check unavailable", reason + ". Voice replies remain silent until recognition works.");
-          if (error?.retryAt) void notice(state, "Gemini-യുടെ ശബ്ദം തിരിച്ചറിയുന്ന മോഡലുകൾ ഇപ്പോൾ ലഭ്യമല്ല. കുറച്ച് കഴിഞ്ഞ് വീണ്ടും ശ്രമിക്കൂ.");
         }
       }
     } finally {
@@ -818,7 +820,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     }
   }
 
-  async function join(member, respond, panelChannel) {
+  async function join(member, respond) {
     const channel = member?.voice?.channel;
     if (!channel || channel.type !== ChannelType.GuildVoice) {
       return respond("ആദ്യം ഒരു Discord Voice Channel-ൽ കയറുക.");
@@ -836,7 +838,10 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     active = state;
     try {
       // Public disclosure before receiving audio. Joining opts in only the command user.
-      await channel.send({content: "Miyu AI voice is joining. /join, /listen or /unmute opts in to sending your own microphone audio and display name to Google Gemini. Other users are not listened to. Opted-in audio is sent to Google to check whether you say Miyu, even when you are not addressing the bot; it replies only if you call Miyu. Replies are audible in the call; if Live quota is exhausted, Google text/TTS models may be used. If Gemini TTS is unavailable, only the generated reply text (which may include your display name) may be sent to Microsoft Edge Read Aloud for speech; your microphone audio is never sent to Microsoft. If speech is unavailable, a text reply may appear in this voice channel chat. /mute stops your own input without disconnecting Miyu; /leave ends the call. No audio is saved by this bot. /listen, /unmute or the Listen button also consents to private quality-audit text of direct calls to Miyu for up to 7 days (no account IDs or audio, no ordinary conversation). Use /mute to stop both. /join alone does not opt you into the audit.", allowedMentions: {parse: []}});
+      state.privacyNotice = await channel.send({content: "Miyu AI voice is joining. /join, /listen or /unmute opts in to sending your own microphone audio and display name to Google Gemini. Other users are not listened to. Opted-in audio is sent to Google to check whether you say Miyu, even when you are not addressing the bot; it replies only if you call Miyu. Replies are audible in the call; if Live quota is exhausted, Google text/TTS models may be used. If Gemini TTS is unavailable, only the generated reply text (which may include your display name) may be sent to Microsoft Edge Read Aloud for speech; your microphone audio is never sent to Microsoft. If speech is unavailable, a text reply may appear in this voice channel chat. /mute stops your own input without disconnecting Miyu; /leave ends the call. No audio is saved by this bot. /listen, /unmute or the Listen button also consents to private quality-audit text of direct calls to Miyu for up to 7 days (no account IDs or audio, no ordinary conversation). Use /mute to stop both. /join alone does not opt you into the audit.", allowedMentions: {parse: []}});
+      state.privacyNoticeExpiresAt = Date.now() + 60_000;
+      const privacyTimer = setTimeout(() => maybeDeletePrivacyNotice(state), 60_000);
+      privacyTimer.unref?.();
       void logger.info("Voice session requested");
       if (state.closed) return;
       if (Date.now() < liveRetryAt) {
@@ -844,7 +849,6 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         state.sayFallbackNotice = true;
         console.log("Miyu voice started in fallback mode (Gemini Live cooldown)");
         void logger.warn("Voice started in fallback mode", "Gemini Live retry cooldown is active.");
-        await notice(state, liveFallbackNotice);
       } else {
       const { GoogleGenAI, Modality } = await import("@google/genai");
       if (state.closed) return;
@@ -919,7 +923,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
             state.playStream?.destroy(); state.playStream = undefined; state.phase = "waiting";
             switchToFallback(state, new Error("Discord playback stalled before Live reply finished"));
           } else {
-            void notice(state, "Miyu voice playback stopped. Please ask again.");
+            void logger.warn("Voice playback stopped", "Playback ended before the reply finished.");
             ready(state);
           }
           return;
@@ -933,22 +937,22 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       resetIdle(state);
       state.sessionTimer = setTimeout(() => end(state, "8 minute session limit reached. Use /join for a new session."), SESSION_MS);
       await respond("Miyu is ready. മിയു എന്ന് വിളിച്ചിട്ട് ചോദിക്കൂ. മറ്റുള്ളവർ Listen ബട്ടൺ അല്ലെങ്കിൽ /listen ഉപയോഗിക്കുക.");
-      void showPanel(state, panelChannel);
+      void showPanel(state, state.voiceChannel);
       console.log("Miyu voice ready");
       void logger.info("Voice connected", state.mode === "live" ? "Gemini Live mode." : "Text/TTS fallback mode.");
     } catch (error) {
       safeLog("Miyu voice join failed:", error);
-      end(state, "", false);
+      end(state);
       await respond("Miyu voice connect ചെയ്യാൻ കഴിഞ്ഞില്ല. Console-ൽ Gemini Live/Discord voice error പരിശോധിക്കുക.").catch(() => {});
     }
   }
 
-  async function handle(name, member, respond, panelChannel) {
-    if (name === "join") return join(member, respond, panelChannel);
+  async function handle(name, member, respond) {
+    if (name === "join") return join(member, respond);
     const state = active;
     if (!state || member?.voice?.channelId !== state.voiceChannel.id) return respond("Miyu ഉള്ള Voice Channel-ൽ ആദ്യം കയറുക.");
     if (name === "leave") {
-      end(state, "", false);
+      end(state);
       return respond("Miyu disconnected. Voice listening stopped.");
     }
     if (name === "mute") {
@@ -978,11 +982,14 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     }
   });
 
-  // Slash commands can stay in Miyu Chat (ephemeral responses) or be run in
-  // the caller's own voice channel chat, in the same configured server.
-  function allowedChannel(channelId, guildId, member) {
+  // /join may be run in any voice-channel chat in the configured server.
+  // The caller's actual voice membership still determines the destination;
+  // other controls retain the existing channel restrictions.
+  function allowedChannel(channelId, guildId, member, channel, commandName) {
     return channelId === textChannelId ||
-      (configuredGuildId && guildId === configuredGuildId && member?.voice?.channelId === channelId);
+      Boolean(configuredGuildId && guildId === configuredGuildId &&
+        (member?.voice?.channelId === channelId ||
+          (commandName === "join" && channel?.type === ChannelType.GuildVoice)));
   }
   client.on(Events.InteractionCreate, async interaction => {
     const isVoiceChoice = interaction.isButton() && interaction.customId.startsWith(VOICE_PREFIX);
@@ -1019,11 +1026,11 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         await handle(name, member, text => interaction.editReply(text));
         return;
       }
-      if (!allowedChannel(interaction.channelId, interaction.guildId, member)) {
-        await interaction.editReply("Use this command in Miyu Chat or your voice channel's own chat.");
+      if (!allowedChannel(interaction.channelId, interaction.guildId, member, interaction.channel, interaction.commandName)) {
+        await interaction.editReply(interaction.commandName === "join" ? "Use /join in Miyu Chat or any voice channel chat." : "Use this command in Miyu Chat or your voice channel's own chat.");
         return;
       }
-      await handle(interaction.commandName, member, text => interaction.editReply(text), interaction.channel);
+      await handle(interaction.commandName, member, text => interaction.editReply(text));
     } catch (error) {
       safeLog("Miyu voice command failed:", error);
       if (interaction.deferred) await interaction.editReply("Voice command failed. Check the console.").catch(() => {});
@@ -1053,7 +1060,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       const match = /^!(join|listen|mute|unmute|leave)$/i.exec(message.content.trim());
       if (!match || !allowedChannel(message.channelId, message.guildId, message.member)) return false;
       try {
-        await handle(match[1].toLowerCase(), message.member, text => message.reply(text), message.channel);
+        await handle(match[1].toLowerCase(), message.member, text => message.reply(text));
       } catch (error) {
         safeLog("Miyu voice command failed:", error);
         await message.reply("Voice command failed. Check the console.").catch(() => {});
