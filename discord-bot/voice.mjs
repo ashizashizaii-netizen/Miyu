@@ -24,7 +24,7 @@ const VOICES = ["Kore", "Aoede", "Leda", "Zephyr", "Despina", "Callirrhoe", "Lao
 const VOICE_PREFIX = "miyu:setvoice:";
 const VOICE_FILE = process.env.MIYU_VOICE_SETTINGS_FILE || "miyu-voice-settings.json";
 const commands = {
-  setvoice: "Choose Miyu’s Gemini Live voice.",
+  setvoice: "Choose Miyu’s Live voice.",
   join: "Join your voice channel and opt in to sending your voice to Gemini.",
   listen: "Allow Gemini voice input and private 7-day text audit of direct Miyu calls.",
   mute: "Stop Miyu from listening to your voice.",
@@ -37,8 +37,8 @@ const MAX_INPUT_BYTES = 35 * 16000 * 2;
 const MAX_BUFFERED_TURNS = 6;
 const PANEL_PREFIX = "miyu:voice:";
 const MAX_OUTPUT_BYTES = 40 * 24000 * 2;
-const FALLBACK_NOTICE = "ലൈവ് വോയ്സ് ഉപയോഗപരിധി എത്തിയിരിക്കുന്നു. ഇനി സാധാരണ AI മോഡൽ ഉപയോഗിച്ച് സംസാരിക്കാം.";
-const LIVE_UNAVAILABLE_NOTICE = "ലൈവ് വോയ്സ് ഇപ്പോൾ ലഭ്യമല്ല. സാധാരണ Gemini മോഡൽ ഉപയോഗിച്ച് സംസാരിക്കാം.";
+const FALLBACK_NOTICE = "Miyu Live-ന്റെ ഉപയോഗപരിധി താൽക്കാലികമായി കഴിഞ്ഞു. ഇനി സാധാരണ Voice Mode-ൽ സംസാരിക്കാം.";
+const LIVE_UNAVAILABLE_NOTICE = "Miyu Live ഇപ്പോൾ ലഭ്യമല്ല. സാധാരണ Voice Mode-ൽ സംസാരിക്കാം.";
 const LIVE_RETRY_MS = 60_000;
 const LIVE_FIRST_REPLY_MS = 15_000;
 const LIVE_AUDIO_REPLY_MS = 45_000;
@@ -149,7 +149,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
   let selectedVoice = "Kore";
   try { const saved = JSON.parse(readFileSync(VOICE_FILE, "utf8")); if (VOICES.includes(saved.voice)) selectedVoice = saved.voice; } catch {}
   function voiceChoices() {
-    return { content: "Selected Gemini Live voice: **" + selectedVoice + "**", components: [VOICES.slice(0, 4), VOICES.slice(4)].map(row => ({ type: 1, components: row.map(voice => ({ type: 2, custom_id: VOICE_PREFIX + voice, label: voice, style: voice === selectedVoice ? 3 : 2 })) })), allowedMentions: { parse: [] } };
+    return { content: "Selected Miyu Live voice: **" + selectedVoice + "**", components: [VOICES.slice(0, 4), VOICES.slice(4)].map(row => ({ type: 1, components: row.map(voice => ({ type: 2, custom_id: VOICE_PREFIX + voice, label: voice, style: voice === selectedVoice ? 3 : 2 })) })), allowedMentions: { parse: [] } };
   }
   let configuredGuildId;
   let liveRetryAt = 0;
@@ -220,19 +220,19 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         author: { name: "MIYU AI" },
         title: "Voice Control",
         description: stopped ? "This session has ended. Use `/join` to reconnect." :
-          "Say **Miyu** to talk. Mic audio (including wake checks) and display name go to Google Gemini.\n**Listen** enables 7-day private text audit; **Mute** stops both.\nTap **Privacy** for full details before opting in.",
+          "Say **Miyu** to talk.\n**Listen** shares mic audio and enables a 7-day private text audit. **Mute** stops both.\nRead **Privacy** before opting in.",
         color: stopped ? 0x656575 : 0x8b5cf6,
         ...(avatar ? { thumbnail: { url: avatar } } : {}),
         fields: [
           { name: "Session", value: status, inline: true },
           { name: "Listeners", value: String(state.consented.size), inline: true },
-          { name: "Queued", value: String(state.pendingTurns.length), inline: true },
         ],
       }],
       components: [{ type: 1, components: [
-        button("listen", "Unmute / Listen", 1, "🎙️"),
+        button("listen", "Listen", 1, "🎙️"),
         button("mute", "Mute", 2, "🔇"),
-        button("leave", "Disconnect", 4, "📴"),
+        button("leave", "Leave", 4, "📴"),
+      ] }, { type: 1, components: [
         button("privacy", "Privacy", 2, "🔒"),
       ] }],
       allowedMentions: { parse: [] },
@@ -415,14 +415,19 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       if (!reply) throw new Error("Empty text fallback reply.");
       // A bare wake call has a fixed, short acknowledgement; do not prepend
       // the switch-to-fallback announcement or ask an unrelated question.
-      const speech = !turn.ackOnly && state.sayFallbackNotice ? liveFallbackNotice + " " + reply : reply;
-      if (!turn.ackOnly) state.sayFallbackNotice = false;
+      const speech = reply;
+      const announceFallback = async () => {
+        if (!state.sayFallbackNotice || turn.ackOnly) return;
+        state.sayFallbackNotice = false;
+        await notice(state, liveFallbackNotice);
+      };
       try {
         const audios = await router.speak(ttsModels, speech, signal);
         if (!canReply(state, turn)) return;
         if (!audios.length) throw new Error("Empty TTS fallback reply.");
         for (const audio of audios) pushAudio(state, ttsToPcm(audio));
         finishAudio(state);
+        await announceFallback();
       } catch (error) {
         if (!canReply(state, turn)) return;
         // The router logs the actual quota/model failure once. A cached
@@ -435,6 +440,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
             pushAudio(state, pcm);
             if (state.closed) return;
             finishAudio(state);
+            await announceFallback();
             if (!state.edgeBackupAnnounced) {
               state.edgeBackupAnnounced = true;
               console.log("Miyu Edge TTS backup active");
@@ -944,7 +950,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     } catch (error) {
       safeLog("Miyu voice join failed:", error);
       end(state);
-      await respond("Miyu voice connect ചെയ്യാൻ കഴിഞ്ഞില്ല. Console-ൽ Gemini Live/Discord voice error പരിശോധിക്കുക.").catch(() => {});
+      await respond("Miyu voice connect ചെയ്യാൻ കഴിഞ്ഞില്ല. കൂടുതൽ വിവരങ്ങൾ സ്വകാര്യ logs-ൽ ലഭ്യമാണ്.").catch(() => {});
     }
   }
 
