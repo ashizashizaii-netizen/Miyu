@@ -18,6 +18,7 @@ import { speakerName, wakeAcknowledgement, sendNamedVoiceTurn, canReply, revokeS
 import { createGeminiVoiceRouter, isLiveQuotaError, quotaRetryAt, modelList } from "./gemini-voice-router.mjs";
 import { createEdgeTts, DEFAULT_EDGE_VOICE } from "./edge-tts.mjs";
 import { createVoiceAudit } from "./voice-audit.mjs";
+import { createLocalWake, shouldSendWakeAudio, wakeEngine } from "./local-wake.mjs";
 import { parseAddressDecision, buildAddressPrompt, followupAllowed, nextQuestionWindow, extendQuestionWindow, chooseWakeChecks, FALLBACK_SILENCE_MS } from "./voice-recognition.mjs";
 export { isLiveQuotaError } from "./gemini-voice-router.mjs";
 
@@ -188,6 +189,11 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       " speechEstimateToPlayerMs=" + timingMs(t.lastVoiceAt, t.playbackAt));
   }
   const recognitionTimeoutMs = 20_000;
+  const wakeMode = wakeEngine();
+  const wakeDisclosure = wakeMode === "local"
+    ? "Opted-in microphone audio is checked locally for Miyu’s name. Audio and display names may be sent to Google Gemini only after a local match (including possible false matches), or during the same speaker’s short follow-up window; Gemini verifies direct calls."
+    : "Opted-in microphone audio and display names are sent to Google Gemini for wake checks, even when not addressing Miyu.";
+  console.log("Miyu wake engine:", wakeMode, wakeMode === "local" ? "(offline keyword spotting; no silent cloud fallback)" : "(legacy cloud recognition)");
   const audit = createVoiceAudit({ onError: () => console.warn("Miyu private voice audit storage unavailable") });
   const liveKey = process.env.GEMINI_LIVE_API_KEY || apiKey;
   const backupKey = process.env.GEMINI_API_KEY_2;
@@ -219,7 +225,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
   const edgeEnabled = process.env.EDGE_TTS_ENABLED !== "0";
   const edge = createEdgeTts({ voice: process.env.EDGE_TTS_VOICE || DEFAULT_EDGE_VOICE });
   let liveFallbackNotice = FALLBACK_NOTICE;
-  console.log("Miyu voice build: wake-audit-v3; recognition models:", textModels.join(", "), "; live model:", liveModel);
+  console.log("Miyu voice build: local-wake-v1; recognition models:", textModels.join(", "), "; live model:", liveModel);
   if (tracing) console.log("Miyu voice timing logs enabled (hosting console only; milliseconds).");
   const safeLog = (label, error) => {
     const raw = String(error?.message ?? error ?? "");
@@ -378,6 +384,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     state.captures.clear();
     for (const check of state.wakeChecks ?? []) check.abort.abort();
     state.wakeChecks?.clear();
+    state.localWake?.stop();
     state.awaitingQuestion?.clear();
     state.pendingTurns.length = 0;
     state.reply = [];
@@ -644,11 +651,41 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     const allowFollowup = followupAllowed(waiting, turn);
     if (waiting && turn.startedAt > waiting.until) state.awaitingQuestion.delete(turn.userId);
     const task = buildAddressPrompt({ allowFollowup, wantReply: fallback, displayName: name });
-    const recognitionStarted = Date.now();
-    if (turn.timing) turn.timing.recognitionStartAt = performance.now();
+    let recognitionStarted = Date.now();
     const parse = parts => parseAddressDecision(parts.map(part => part.text || "").join("").trim(), { allowFollowup, wantReply: fallback });
-    trace("recognition-start", turn.id, "mode=" + state.mode + " followup=" + allowFollowup + " queueMs=" + (recognitionStarted-turn.finishedAt));
     try {
+      const eligible = () => !state.closed && state.wakeChecks.has(check) && !check.abort.signal.aborted && isEligible(state, turn.userId);
+      if (!eligible()) return;
+      let allowed;
+      try {
+        allowed = await shouldSendWakeAudio({
+          engine: wakeMode, allowFollowup,
+          detect: async () => {
+            const result = await state.localWake.detect(turn.pcm, check.abort.signal);
+            trace("local-wake", turn.id, "detected=" + result.detected + " inferenceMs=" + result.inferenceMs +
+              " cpuMs=" + result.cpuMs + " workerRssMB=" + result.rssMB +
+              " botRssMB=" + Math.round(process.memoryUsage.rss()/1048576) +
+              " audioMs=" + Math.round(turn.pcm.length/32));
+            return result.detected;
+          },
+        });
+      } catch {
+        if (eligible() && !(state.localWakeWarnUntil > Date.now())) {
+          state.localWakeWarnUntil = Date.now() + 30_000;
+          console.warn("Miyu local wake unavailable; no audio sent to Gemini. Rejoin or set MIYU_WAKE_ENGINE=gemini and restart.");
+          void notice(state, "Local wake detection is unavailable. Rejoin Miyu or ask the host to switch the wake engine.");
+        }
+        return;
+      }
+      if (!eligible()) return;
+      if (!allowed) {
+        trace("recognition-skipped", turn.id, "local wake not detected; cloud request avoided");
+        return;
+      }
+      if (wakeMode === "local" && allowFollowup) trace("local-wake", turn.id, "same-speaker followup; local check bypassed");
+      recognitionStarted = Date.now();
+      if (turn.timing) turn.timing.recognitionStartAt = performance.now();
+      trace("recognition-start", turn.id, "mode=" + state.mode + " wakeEngine=" + wakeMode + " followup=" + allowFollowup + " queueMs=" + (recognitionStarted-turn.finishedAt));
       const result = await router.generate(textModels, {
         contents:[{role:"user",parts:[
           {text:task},
@@ -929,12 +966,24 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     active = state;
     try {
       // Public disclosure before receiving audio. Joining opts in only the command user.
-      state.privacyNotice = await channel.send({embeds: [{ title: "Miyu · Voice Notice", color: 0x3498db, description: "Only opted-in mic audio and display names are sent to an external AI for wake-word checks, even when not calling Miyu. Listen also enables a private 7-day text audit of direct calls. Read **Privacy** in the control panel for details." }], allowedMentions: {parse: []}});
+      state.privacyNotice = await channel.send({embeds: [{ title: "Miyu · Voice Notice", color: 0x3498db, description: wakeDisclosure + " Listen also enables a private 7-day text audit of direct calls. Read **Privacy** in the control panel for details." }], allowedMentions: {parse: []}});
       state.privacyNoticeExpiresAt = Date.now() + 60_000;
       const privacyTimer = setTimeout(() => maybeDeletePrivacyNotice(state), 60_000);
       privacyTimer.unref?.();
       void logger.info("Voice session requested");
       if (state.closed) return;
+      if (wakeMode === "local") {
+        state.localWake = createLocalWake();
+        try { await state.localWake.start(); }
+        catch (error) {
+          if (state.closed) return;
+          safeLog("Miyu local wake startup failed:", error);
+          end(state);
+          await respond("Local wake model start ചെയ്യാൻ കഴിഞ്ഞില്ല. Cloud-ലേക്ക് audio അയച്ചിട്ടില്ല. Hosting console പരിശോധിക്കുക; പഴയ mode വേണമെങ്കിൽ MIYU_WAKE_ENGINE=gemini നൽകി restart ചെയ്യുക.");
+          return;
+        }
+        if (state.closed) return;
+      }
       if (Date.now() < liveRetryAt) {
         state.mode = "fallback";
         state.sayFallbackNotice = true;
@@ -1059,7 +1108,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       refreshPanel(state);
       void logger.info("Voice input enabled");
       resetIdle(state);
-      return respond("നിങ്ങളുടെ ശബ്ദം പേര് തിരിച്ചറിയാനും മറുപടിക്കുമായി Google Gemini-യിലേക്ക് അയയ്ക്കാൻ അനുവദിച്ചു. മിയു എന്ന് വിളിച്ച് ചോദിക്കൂ. മിയുവിനോട് നേരിട്ട് പറയുന്ന Text മാത്രം 7 ദിവസം private audit-ൽ സൂക്ഷിക്കും. /mute ഉപയോഗിച്ച് രണ്ടും നിർത്താം.");
+      return respond((wakeMode === "local" ? "പേര് തിരിച്ചറിയാൻ നിങ്ങളുടെ ശബ്ദം ലോക്കലായി പരിശോധിക്കും. പേര് കണ്ടെത്തിയാലോ അതിന് തൊട്ടുപിന്നാലെ ചോദ്യം ചോദിക്കുമ്പോഴോ മാത്രം Gemini-യിലേക്ക് അയയ്ക്കും." : "നിങ്ങളുടെ ശബ്ദം പേര് തിരിച്ചറിയാനും മറുപടിക്കുമായി Google Gemini-യിലേക്ക് അയയ്ക്കാൻ അനുവദിച്ചു.") + " മിയു എന്ന് വിളിച്ച് ചോദിക്കൂ. മിയുവിനോട് നേരിട്ട് പറയുന്ന Text മാത്രം 7 ദിവസം private audit-ൽ സൂക്ഷിക്കും. /mute ഉപയോഗിച്ച് രണ്ടും നിർത്താം.");
     }
   }
 
@@ -1116,7 +1165,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
           return;
         }
         if (name === "privacy") {
-          await interaction.editReply({ embeds: [{ title: "Miyu · Privacy", color: 0x3498db, description: "Say **Miyu** to talk. /join, /listen or /unmute opts in to sending your own microphone audio and display name to Google Gemini. Other users are not listened to. Opted-in audio is sent to Google to check whether you say Miyu, even when you are not addressing the bot; it replies only if you call Miyu. Replies are audible in the call; if Live quota is exhausted, Google text/TTS models may be used. If Gemini TTS is unavailable, only the generated reply text (which may include your display name) may be sent to Microsoft Edge Read Aloud for speech; your microphone audio is never sent to Microsoft. If speech is unavailable, a text reply may appear in this voice channel chat. /mute stops your own input without disconnecting Miyu; /leave ends the call. No audio is saved by this bot. /listen, /unmute or the Listen button also consents to private quality-audit text of direct calls to Miyu for up to 7 days (no account IDs or audio, no ordinary conversation). Use /mute or the Mute button to stop both. /join alone does not opt you into the audit." }], allowedMentions: { parse: [] } });
+          await interaction.editReply({ embeds: [{ title: "Miyu · Privacy", color: 0x3498db, description: "Say **Miyu** to talk. /join, /listen or /unmute opts in to processing your own microphone audio. Other users are not listened to. " + wakeDisclosure + " Replies are audible in the call; if Live quota is exhausted, Google text/TTS models may be used. If Gemini TTS is unavailable, only the generated reply text (which may include your display name) may be sent to Microsoft Edge Read Aloud for speech; your microphone audio is never sent to Microsoft. If speech is unavailable, a text reply may appear in this voice channel chat. /mute stops your own input without disconnecting Miyu; /leave ends the call. No audio is saved by this bot. /listen, /unmute or the Listen button also consents to private quality-audit text of direct calls to Miyu for up to 7 days (no account IDs or audio, no ordinary conversation). Use /mute or the Mute button to stop both. /join alone does not opt you into the audit." }], allowedMentions: { parse: [] } });
           return;
         }
         await handle(name, member, text => interaction.editReply(text));
