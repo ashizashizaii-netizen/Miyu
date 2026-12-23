@@ -220,7 +220,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         author: { name: "MIYU AI" },
         title: "Voice Control",
         description: stopped ? "This session has ended. Use `/join` to reconnect." :
-          "Say **Miyu** to get a reply. /join, /listen or **Unmute / Listen** shares your microphone audio and display name with Google Gemini, including audio checked for the wake word even when not addressing Miyu. Replies are audible; generated text may be sent to Microsoft Edge for speech or appear here if speech fails. /listen or Unmute also enables private text audit of direct Miyu calls for up to 7 days, not ordinary conversation. No audio or account ID is stored by Miyu. **Mute** stops your input and audit.",
+          "Say **Miyu** to talk. Mic audio (including wake checks) and display name go to Google Gemini.\n**Listen** enables 7-day private text audit; **Mute** stops both.\nTap **Privacy** for full details before opting in.",
         color: stopped ? 0x656575 : 0x8b5cf6,
         ...(avatar ? { thumbnail: { url: avatar } } : {}),
         fields: [
@@ -233,6 +233,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         button("listen", "Unmute / Listen", 1, "🎙️"),
         button("mute", "Mute", 2, "🔇"),
         button("leave", "Disconnect", 4, "📴"),
+        button("privacy", "Privacy", 2, "🔒"),
       ] }],
       allowedMentions: { parse: [] },
     };
@@ -1019,8 +1020,12 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         const state = active;
         const [panelId, name] = interaction.customId.slice(PANEL_PREFIX.length).split(":");
         if (!state || state.closed || panelId !== state.panelId || interaction.message.id !== state.panel?.id ||
-            !["listen", "mute", "leave"].includes(name)) {
+            !["listen", "mute", "leave", "privacy"].includes(name)) {
           await interaction.editReply("This voice panel has expired. Use /join again.");
+          return;
+        }
+        if (name === "privacy") {
+          await interaction.editReply({ content: "Say **Miyu** to get a reply. /join, /listen or **Unmute / Listen** shares your microphone audio and display name with Google Gemini, including audio checked for the wake word even when not addressing Miyu. Replies are audible; generated text may be sent to Microsoft Edge for speech or appear here if speech fails. /listen or Unmute also enables private text audit of direct Miyu calls for up to 7 days, not ordinary conversation. No audio or account ID is stored by Miyu. **Mute** stops your input and audit.", allowedMentions: { parse: [] } });
           return;
         }
         await handle(name, member, text => interaction.editReply(text));
