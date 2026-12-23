@@ -1,3 +1,4 @@
+import { isDiscordStatusQuestion, discordStatusReply } from "./discord-status.mjs";
 import { isMinecraftStatusQuestion, minecraftStatusReply } from "./minecraft-status.mjs";
 import { PassThrough, Readable } from "node:stream";
 import { readFileSync, writeFileSync, renameSync } from "node:fs";
@@ -612,8 +613,8 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         state.awaitingQuestion.delete(turn.userId);
         if (fallback) turn.preparedReply = decision.reply;
         turn.transcript = decision.transcript;
-        if (isMinecraftStatusQuestion(turn.transcript)) {
-          const status = await minecraftStatusReply();
+        if (isMinecraftStatusQuestion(turn.transcript) || isDiscordStatusQuestion(turn.transcript)) {
+          const status = isMinecraftStatusQuestion(turn.transcript) ? await minecraftStatusReply() : await discordStatusReply(turn.transcript, state.voiceChannel.guild, turn.userId);
           if (state.closed || check.abort.signal.aborted || !isEligible(state, turn.userId) || state.lastWakeAt.get(turn.userId) !== turn.startedAt) return;
           turn.preparedReply = status;
           turn.minecraftReply = status;
