@@ -1,6 +1,7 @@
 import { isDiscordStatusQuestion, discordStatusReply } from "./discord-status.mjs";
 import { isMinecraftStatusQuestion, minecraftStatusReply } from "./minecraft-status.mjs";
 import { PassThrough, Readable } from "node:stream";
+import { performance } from "node:perf_hooks";
 import { readFileSync, writeFileSync, renameSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { MIYU_VOICE_INSTRUCTION, MIYU_FALLBACK_INSTRUCTION } from "./knowledge.mjs";
@@ -157,6 +158,35 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
   const tracing = process.env.MIYU_VOICE_TRACE !== "0";
   // Strictly metadata only: never log raw audio, transcript, name, user ID or key.
   const trace = (event, id, details = "") => { if (tracing) console.log("Miyu voice trace", id ? "#" + id : "-", event, details); };
+  // Monotonic, console-only timings. No Discord logging or changes to voice decisions.
+  // lastVoiceAt is the last received energy-positive frame, not the listener's actual audio clock.
+  const timingMs = (from, to) => Number.isFinite(from) && Number.isFinite(to)
+    ? Math.max(0, Math.round(to - from)) : "na";
+  function traceFirstAudio(state) {
+    const turn = state.lastInput;
+    const t = turn?.timing;
+    if (!t || t.firstAudioAt !== undefined) return;
+    t.firstAudioAt = performance.now();
+    trace("audio-timing", turn.id, "mode=" + state.mode +
+      " recognitionQueueMs=" + timingMs(t.captureReadyAt, t.recognitionStartAt) +
+      " recognitionMs=" + timingMs(t.recognitionStartAt, t.recognitionEndAt) +
+      " afterRecognitionMs=" + timingMs(t.recognitionEndAt, t.replyStartAt) +
+      " replyToFirstAudioMs=" + timingMs(t.replyStartAt, t.firstAudioAt) +
+      " captureToFirstAudioMs=" + timingMs(t.captureReadyAt, t.firstAudioAt) +
+      " speechEstimateToFirstAudioMs=" + timingMs(t.lastVoiceAt, t.firstAudioAt));
+  }
+  function tracePlaybackStart(state) {
+    const turn = state.lastInput;
+    const t = turn?.timing;
+    if (state.closed || state.cuePlaying || state.phase !== "playing" || turn?.cancelled ||
+        !t || t.firstAudioAt === undefined || t.playbackAt !== undefined) return;
+    t.playbackAt = performance.now();
+    trace("playback-timing", turn.id, "mode=" + state.mode +
+      " firstAudioToPlayerMs=" + timingMs(t.firstAudioAt, t.playbackAt) +
+      " replyToPlayerMs=" + timingMs(t.replyStartAt, t.playbackAt) +
+      " captureToPlayerMs=" + timingMs(t.captureReadyAt, t.playbackAt) +
+      " speechEstimateToPlayerMs=" + timingMs(t.lastVoiceAt, t.playbackAt));
+  }
   const recognitionTimeoutMs = 20_000;
   const audit = createVoiceAudit({ onError: () => console.warn("Miyu private voice audit storage unavailable") });
   const liveKey = process.env.GEMINI_LIVE_API_KEY || apiKey;
@@ -190,6 +220,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
   const edge = createEdgeTts({ voice: process.env.EDGE_TTS_VOICE || DEFAULT_EDGE_VOICE });
   let liveFallbackNotice = FALLBACK_NOTICE;
   console.log("Miyu voice build: wake-audit-v3; recognition models:", textModels.join(", "), "; live model:", liveModel);
+  if (tracing) console.log("Miyu voice timing logs enabled (hosting console only; milliseconds).");
   const safeLog = (label, error) => {
     const raw = String(error?.message ?? error ?? "");
     console.warn(label, [...new Set([apiKey, liveKey, backupKey].filter(Boolean))].reduce((value, key) => value.split(key).join("[redacted]"), raw).slice(0, 250));
@@ -355,6 +386,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     }
     state.replyBytes += pcm.length;
     if (!state.playStream) {
+      traceFirstAudio(state);
       trace("audio-start", state.lastInput?.id, state.mode);
       stopThinkingCue(state);
       state.playStream = new PassThrough();
@@ -573,6 +605,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     if (waiting && turn.startedAt > waiting.until) state.awaitingQuestion.delete(turn.userId);
     const task = buildAddressPrompt({ allowFollowup, wantReply: fallback, displayName: name });
     const recognitionStarted = Date.now();
+    if (turn.timing) turn.timing.recognitionStartAt = performance.now();
     const parse = parts => parseAddressDecision(parts.map(part => part.text || "").join("").trim(), { allowFollowup, wantReply: fallback });
     trace("recognition-start", turn.id, "mode=" + state.mode + " followup=" + allowFollowup + " queueMs=" + (recognitionStarted-turn.finishedAt));
     try {
@@ -589,6 +622,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
           !isEligible(state, turn.userId)) return;
       const rawDecision = result.map(part => part.text || "").join("").trim();
       const decision = parseAddressDecision(rawDecision, { allowFollowup, wantReply: fallback });
+      if (turn.timing) turn.timing.recognitionEndAt = performance.now();
       trace("recognition-result", turn.id, (decision?.kind ?? "invalid") + " ms=" + (Date.now()-recognitionStarted));
       if (!decision) {
         if (!/^NO_WAKE$/i.test(rawDecision)) {
@@ -665,6 +699,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     }
     refreshPanel(state);
     if (!turn) return;
+    if (turn.timing) turn.timing.replyStartAt = performance.now();
     trace("reply-start", turn.id, state.mode + " input=" + (turn.ackOnly || turn.transcript ? "verified" : "audio") + " queueMs=" + (Date.now()-turn.finishedAt));
     const { pcm, userId } = turn;
     turn.displayName = speakerName(state.voiceChannel, userId);
@@ -755,6 +790,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     let length = 0;
     let voicedMs = 0, confirmed = false;
     const startedAt = Date.now();
+    const timing = tracing ? {} : undefined;
     const auditAllowed = state.auditConsented.has(userId);
     const id = ++traceId;
     trace("capture-start", id, state.mode);
@@ -769,6 +805,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     function finish(send, reason = "stream-end") {
       if (finished) return;
       finished = true;
+      if (timing) timing.captureEndAt = performance.now();
       cleanup();
       if (state.closed) return;
       const stats = packetReader?.stats || { total: 0, invalid: 0, longestGap: 0 };
@@ -776,7 +813,13 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       const accepted = !!prepared?.pcm && isEligible(state, userId);
       trace(accepted ? "capture-accepted" : "capture-discarded", id, "reason=" + (accepted ? reason : !send ? reason : !packetReader?.usable ? "packet-loss" : !prepared?.pcm ? "too-quiet-or-short" : "not-eligible") + " audioMs=" + Math.round(length/32) + " voicedMs=" + Math.round(prepared?.voicedMs ?? voicedMs) + " peak=" + (prepared?.peak ?? 0) + " gain=" + (prepared?.gain ?? 1).toFixed(2) + " packets=" + stats.total + " invalid=" + stats.invalid + " gap=" + stats.longestGap);
       if (accepted) {
-        const next = { id, pcm: prepared.pcm, userId, startedAt, finishedAt: Date.now(), auditAllowed };
+        const next = { id, pcm: prepared.pcm, userId, startedAt, finishedAt: Date.now(), auditAllowed, timing };
+        if (timing) {
+          timing.captureReadyAt = performance.now();
+          trace("capture-timing", id, "mode=" + state.mode + " reason=" + reason +
+            " speechEstimateToCaptureEndMs=" + timingMs(timing.lastVoiceAt, timing.captureEndAt) +
+            " capturePrepareMs=" + timingMs(timing.captureEndAt, timing.captureReadyAt));
+        }
         queueWakeCheck(state, next);
         resetIdle(state);
       }
@@ -806,6 +849,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         catch (error) { safeLog("Miyu Opus decode failed:", error); finish(false); return; }
         const pcm = discordToGemini(chunk);
         if (hasVoiceEnergy(pcm)) {
+          if (timing) timing.lastVoiceAt = performance.now();
           voicedMs += pcm.length / 32;
           if (!confirmed && voicedMs >= VOICE_CONFIRM_MS) {
             confirmed = true;
@@ -921,6 +965,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         }
         safeLog("Miyu audio player failed:", error); end(state, "Audio playback failed.");
       });
+      if (tracing) state.player.on(AudioPlayerStatus.Playing, () => tracePlaybackStart(state));
       state.player.on(AudioPlayerStatus.Idle, () => {
         if (state.cuePlaying) { state.cuePlaying = false; return; }
         if (state.closed || state.phase !== "playing") return;
