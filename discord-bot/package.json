@@ -7,7 +7,7 @@
   },
   "scripts": {
     "start": "node index.mjs",
-    "test": "node --test voice-audio.test.mjs logger.test.mjs voice-speaker.test.mjs gemini-voice-router.test.mjs edge-tts.test.mjs voice-recognition.test.mjs voice-packets.test.mjs local-wake.test.mjs"
+    "test": "node --test voice-audio.test.mjs logger.test.mjs voice-speaker.test.mjs gemini-voice-router.test.mjs edge-tts.test.mjs voice-recognition.test.mjs voice-packets.test.mjs local-wake.test.mjs voice-live-session.test.mjs"
   },
   "dependencies": {
     "@discordjs/voice": "0.19.2",

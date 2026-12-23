@@ -69,31 +69,42 @@ export function createGeminiVoiceRouter({ apiKey, backupApiKey = process.env.GEM
       error.retrySeconds = Math.max(Number.parseFloat(retry) || 0, Number(hint) || 0);
       throw error;
     }
-    return response.json();
+    try { return await response.json(); }
+    catch (error) {
+      if (error?.name !== "SyntaxError") throw error;
+      const invalid = new Error("Invalid Gemini JSON response");
+      invalid.code = "INVALID_RESPONSE";
+      throw invalid;
+    }
   }
   async function request(model, path, body, signal, timeoutMs = 45_000) {
-    let lastQuotaError;
+    let lastQuotaError, earliestRetry = Infinity;
     for (const [index, key] of keys.entries()) {
       signal?.throwIfAborted();
-      if ((keyCooldowns.get(key) || 0) > now()) continue;
+      const cooldownKey = JSON.stringify([index, model]);
+      const blockedUntil = keyCooldowns.get(cooldownKey) || 0;
+      if (blockedUntil > now()) { earliestRetry = Math.min(earliestRetry, blockedUntil); continue; }
       try {
         const result = await requestWithKey(key, model, path, body, signal, timeoutMs);
-        keyCooldowns.delete(key);
+        keyCooldowns.delete(cooldownKey);
         if (index !== lastSuccessfulKey) {
           const previous = lastSuccessfulKey;
           lastSuccessfulKey = index;
-          try { onKeySwitch({ from: previous === 0 ? "primary" : "secondary", to: index === 0 ? "primary" : "secondary", stage: path.includes("interactions") ? "TTS" : "recognition/text", reason: index === 0 ? "Primary key available again" : "Primary key quota/cooldown" }); } catch {}
+          try { onKeySwitch({ from: previous === 0 ? "primary" : "secondary", to: index === 0 ? "primary" : "secondary", stage: path.includes("interactions") ? "TTS" : "recognition/text", reason: index === 0 ? "Primary key usable for this model" : "Primary key quota/cooldown" }); } catch {}
         }
         return result;
       } catch (error) {
         if (!isLiveQuotaError(error)) throw error;
-        keyCooldowns.set(key, quotaRetryAt(error, now()));
+        const retryAt = quotaRetryAt(error, now());
+        keyCooldowns.set(cooldownKey, retryAt);
+        earliestRetry = Math.min(earliestRetry, retryAt);
         lastQuotaError = error;
       }
     }
-    if (lastQuotaError) throw lastQuotaError;
+    if (lastQuotaError) { lastQuotaError.retryAt = earliestRetry; throw lastQuotaError; }
     const error = new Error("All Gemini API keys are cooling down");
     error.status = 429;
+    error.retryAt = Number.isFinite(earliestRetry) ? earliestRetry : now() + 60_000;
     throw error;
   }
   async function route(models, stage, task, signal) {
@@ -112,7 +123,7 @@ export function createGeminiVoiceRouter({ apiKey, backupApiKey = process.env.GEM
         const transient = [500, 502, 503, 504].includes(error.status) || error.name === "TimeoutError" || error instanceof TypeError;
         const unsupported = error.status === 400 && /(?:audio.{0,50}(?:not supported|unsupported)|(?:unsupported|not supported).{0,50}audio|model.{0,60}not supported)/i.test(String(error.details ?? ""));
         if (!invalid && !transient && !unsupported && !isLiveQuotaError(error) && error.status !== 404) throw error;
-        const until = invalid ? now() + 1000 : transient ? now() + 10_000 : (error.status === 404 || unsupported) ? now() + 5 * 60_000 : quotaRetryAt(error, now());
+        const until = invalid ? now() + 1000 : transient ? now() + 10_000 : (error.status === 404 || unsupported) ? now() + 5 * 60_000 : (error.retryAt || quotaRetryAt(error, now()));
         // Malformed output can be specific to this clip; do not disable a model for later speech.
         if (!invalid) cooldowns.set(model, until);
         retryAt = Math.min(retryAt, until);
@@ -123,13 +134,19 @@ export function createGeminiVoiceRouter({ apiKey, backupApiKey = process.env.GEM
     const error = new Error("Gemini " + stage + " models temporarily unavailable" + (lastError ? ": " + lastError.message : ""));
     error.retryAt = Number.isFinite(retryAt) ? retryAt : now() + 60_000;
     error.status = lastError?.status ?? (lastError ? undefined : 429);
-    error.code = lastError?.code;
+    error.code = lastError?.name === "TimeoutError" ? "TIMEOUT" : lastError?.code;
     throw error;
   }
   return {
-    generate(models, body, signal, { validate, timeoutMs } = {}) {
+    generate(models, body, signal, { validate, timeoutMs, totalTimeoutMs } = {}) {
+      // A shared deadline bounds all model and key attempts, not just each HTTP request.
+      if (totalTimeoutMs) {
+        const deadline = AbortSignal.timeout(totalTimeoutMs);
+        signal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+      }
       return route(models, "audio/text", async model => {
         const data = await request(model, "models/" + encodeURIComponent(model) + ":generateContent", body, signal, timeoutMs);
+        signal?.throwIfAborted();
         const parts = data.candidates?.[0]?.content?.parts?.filter(part => !part.thought) ?? [];
         if (validate && !validate(parts)) {
           const error = new Error("Invalid or empty model response");

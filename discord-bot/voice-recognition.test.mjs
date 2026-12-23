@@ -77,3 +77,15 @@ test("missing fallback answer does not discard a positively verified request", (
   assert.deepEqual(parseAddressDecision("WAKE: MIYU\nHEARD: മീയോ, സുഖമാണോ?"),{kind:"answer",transcript:"മീയോ, സുഖമാണോ?"});
   assert.equal(parseAddressDecision("FOLLOWUP: MIYU\nHEARD: സുഖമാണോ?"),undefined);
 });
+
+test("only unsent older captures from the same speaker are superseded", async()=>{
+  const {replacePendingWakeChecks,staleVoiceTurn}=await import("./voice-recognition.mjs");
+  const check=(userId,active=false)=>({turn:{userId,finishedAt:100},active,abort:new AbortController()});
+  const inFlight=check("a",true), older=check("a"), other=check("b");
+  const checks=new Set([inFlight,older,other]);
+  assert.deepEqual(replacePendingWakeChecks(checks,{userId:"a"}),[older.turn]);
+  assert.deepEqual([...checks],[inFlight,other]);
+  assert.ok(older.abort.signal.aborted);
+  assert.equal(staleVoiceTurn(older.turn,5101),true);
+  assert.equal(staleVoiceTurn(older.turn,5100),false);
+});

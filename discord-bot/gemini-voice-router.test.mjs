@@ -86,3 +86,36 @@ test("unsupported audio model tries a backup but arbitrary bad requests do not",
   assert.equal((await router.generate(["a","b"],{}))[0].text,"ok");
   assert.equal(calls,2);
 });
+
+test("recognition shares a total deadline across slow models and keys", async () => {
+  const calls = [];
+  const router = createGeminiVoiceRouter({apiKey:"test",backupApiKey:"backup",fetchImpl:async (url, {signal}) => {
+    calls.push(url);
+    return new Promise((resolve,reject) => {
+      const timer = setTimeout(() => resolve(ok({})), 500);
+      signal.addEventListener("abort", () => {clearTimeout(timer); reject(signal.reason);}, {once:true});
+    });
+  }});
+  await assert.rejects(router.generate(["a","b","c"], {}, undefined, {timeoutMs:25,totalTimeoutMs:40}), error => error.name === "TimeoutError");
+  assert.ok(calls.length >= 1 && calls.length <= 2);
+  assert.equal(calls.some(url=>url.includes("/c:")), false);
+});
+
+test("invalid JSON, like an invalid recognition format, tries a backup", async()=>{
+  const router=createGeminiVoiceRouter({apiKey:"test",fetchImpl:async url=>{
+    return url.includes("/a:")?new Response("not JSON",{status:200}):ok({candidates:[{content:{parts:[{text:"NO_WAKE"}]}}]});
+  }});
+  assert.equal((await router.generate(["a","b"],{},undefined,{validate:parts=>parts[0]?.text==="NO_WAKE"}))[0].text,"NO_WAKE");
+});
+
+test("model-specific primary key quota switches key without blocking another model", async()=>{
+  const calls=[], switches=[];
+  const router=createGeminiVoiceRouter({apiKey:"one",backupApiKey:"two",onKeySwitch:x=>switches.push(x),fetchImpl:async(url,{headers})=>{
+    calls.push([url,headers["x-goog-api-key"]]);
+    return url.includes("/a:") && headers["x-goog-api-key"]==="one"?failure(429):ok({candidates:[{content:{parts:[{text:"ok"}]}}]});
+  }});
+  assert.equal((await router.generate(["a"],{}))[0].text,"ok");
+  assert.equal((await router.generate(["b"],{}))[0].text,"ok");
+  assert.deepEqual(calls.map(x=>x[1]),["one","two","one"]);
+  assert.deepEqual(switches.map(x=>x.to),["secondary","primary"]);
+});

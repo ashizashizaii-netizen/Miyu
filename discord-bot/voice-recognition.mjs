@@ -98,3 +98,22 @@ export function chooseWakeChecks(checks, limit, eligible) {
   }
   return selected;
 }
+
+// A newer pending recording replaces an older unsent recording from the same
+// speaker; the in-flight check is kept to establish a legitimate follow-up.
+export const MAX_RECOGNITION_QUEUE_AGE_MS = 5000;
+export const MAX_PENDING_REPLY_AGE_MS = 15000;
+export function staleVoiceTurn(turn, now = Date.now(), limit = MAX_RECOGNITION_QUEUE_AGE_MS) {
+  return now - turn.finishedAt > limit;
+}
+export function replacePendingWakeChecks(checks, turn) {
+  const removed = [];
+  for (const check of checks) {
+    if (!check.active && check.turn.userId === turn.userId) {
+      checks.delete(check);
+      check.abort.abort();
+      removed.push(check.turn);
+    }
+  }
+  return removed;
+}
