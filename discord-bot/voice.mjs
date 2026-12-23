@@ -1,4 +1,5 @@
 import { PassThrough, Readable } from "node:stream";
+import { readFileSync, writeFileSync, renameSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { MIYU_VOICE_INSTRUCTION, MIYU_FALLBACK_INSTRUCTION } from "./knowledge.mjs";
 import { ChannelType, Events, PermissionsBitField } from "discord.js";
@@ -17,7 +18,11 @@ import { createVoiceAudit } from "./voice-audit.mjs";
 import { parseAddressDecision, buildAddressPrompt, followupAllowed, nextQuestionWindow, extendQuestionWindow, chooseWakeChecks, FALLBACK_SILENCE_MS } from "./voice-recognition.mjs";
 export { isLiveQuotaError } from "./gemini-voice-router.mjs";
 
+const VOICES = ["Kore", "Aoede", "Leda", "Zephyr", "Despina", "Callirrhoe", "Laomedeia"];
+const VOICE_PREFIX = "miyu:setvoice:";
+const VOICE_FILE = process.env.MIYU_VOICE_SETTINGS_FILE || "miyu-voice-settings.json";
 const commands = {
+  setvoice: "Choose Miyu’s Gemini Live voice.",
   join: "Join your voice channel and opt in to sending your voice to Gemini.",
   listen: "Allow Gemini voice input and private 7-day text audit of direct Miyu calls.",
   mute: "Stop Miyu from listening to your voice.",
@@ -139,6 +144,11 @@ export function ttsToPcm(audio) {
 export function installVoice(client, { apiKey, textChannelId, liveModel = "gemini-live-1", logger = { info() {}, warn() {}, error() {} } }) {
   // One call across the bot keeps CPU, RAM, and API usage bounded on small hosts.
   let active;
+  let selectedVoice = "Kore";
+  try { const saved = JSON.parse(readFileSync(VOICE_FILE, "utf8")); if (VOICES.includes(saved.voice)) selectedVoice = saved.voice; } catch {}
+  function voiceChoices() {
+    return { content: "Selected Gemini Live voice: **" + selectedVoice + "**", components: [VOICES.slice(0, 4), VOICES.slice(4)].map(row => ({ type: 1, components: row.map(voice => ({ type: 2, custom_id: VOICE_PREFIX + voice, label: voice, style: voice === selectedVoice ? 3 : 2 })) })), allowedMentions: { parse: [] } };
+  }
   let configuredGuildId;
   let liveRetryAt = 0;
   let traceId = 0;
@@ -842,7 +852,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
           responseModalities: [Modality.AUDIO],
           systemInstruction: MIYU_VOICE_INSTRUCTION + " If a user says your name alone or greets you, respond briefly and naturally; in Malayalam you may say പറഞ്ഞോളൂ or ഹലോ.",
           realtimeInputConfig: { automaticActivityDetection: { disabled: true } },
-          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } },
+          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: selectedVoice } } },
         },
           callbacks: {
             onmessage: msg => { try { receiveModel(state, msg); } catch (error) { safeLog("Miyu voice response failed:", error); end(state, "Invalid Gemini voice response."); } },
@@ -967,6 +977,24 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       (configuredGuildId && guildId === configuredGuildId && member?.voice?.channelId === channelId);
   }
   client.on(Events.InteractionCreate, async interaction => {
+    const isVoiceChoice = interaction.isButton() && interaction.customId.startsWith(VOICE_PREFIX);
+    const isVoiceMenu = interaction.isChatInputCommand() && interaction.commandName === "setvoice";
+    if (isVoiceChoice || isVoiceMenu) {
+      try {
+        const member = await interaction.guild?.members.fetch(interaction.user.id);
+        if (!allowedChannel(interaction.channelId, interaction.guildId, member)) return await interaction.reply({ content: "Use Miyu Chat or your voice channel chat.", flags: 64 });
+        if (isVoiceMenu) return await interaction.reply(voiceChoices());
+        const voice = interaction.customId.slice(VOICE_PREFIX.length);
+        if (!VOICES.includes(voice)) return await interaction.reply({ content: "Invalid voice.", flags: 64 });
+        if (active && member?.voice?.channelId !== active.voiceChannel.id) return await interaction.reply({ content: "Join Miyu’s voice channel before changing its voice.", flags: 64 });
+        writeFileSync(VOICE_FILE + ".tmp", JSON.stringify({ voice }), { mode: 0o600 });
+        renameSync(VOICE_FILE + ".tmp", VOICE_FILE);
+        selectedVoice = voice;
+        await interaction.update(voiceChoices());
+        await interaction.followUp({ content: active ? "Saved. Use /leave and /join to apply the new voice." : "Saved. The next /join will use " + voice + ".", flags: 64 });
+      } catch (error) { safeLog("Miyu voice selection failed:", error); if (!interaction.replied && !interaction.deferred) await interaction.reply({ content: "Voice selection failed.", flags: 64 }).catch(() => {}); }
+      return;
+    }
     const isPanel = interaction.isButton() && interaction.customId.startsWith(PANEL_PREFIX);
     if (!isPanel && (!interaction.isChatInputCommand() || !Object.hasOwn(commands, interaction.commandName))) return;
     try {
