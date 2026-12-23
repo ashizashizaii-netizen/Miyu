@@ -89,3 +89,15 @@ test("only unsent older captures from the same speaker are superseded", async()=
   assert.equal(staleVoiceTurn(older.turn,5101),true);
   assert.equal(staleVoiceTurn(older.turn,5100),false);
 });
+
+test("negative local audio releases queue capacity but preserves possible follow-ups and positive calls", async () => {
+  const { unnecessaryLocalNegative } = await import("./voice-recognition.mjs");
+  const negative = { turn: { userId: "a", startedAt: 2000 }, localResult: { detected: false } };
+  const earlier = { active: true, turn: { userId: "a", startedAt: 1000 } };
+  const unrelated = { active: true, turn: { userId: "b", startedAt: 1000 } };
+  assert.equal(unnecessaryLocalNegative(negative, new Set([unrelated, negative]), undefined), true);
+  assert.equal(unnecessaryLocalNegative(negative, new Set([earlier, negative]), undefined), false);
+  assert.equal(unnecessaryLocalNegative(negative, new Set([negative]), { after: 1500, until: 5000 }), false);
+  assert.equal(unnecessaryLocalNegative({ ...negative, active: true }, new Set(), undefined), false);
+  assert.equal(unnecessaryLocalNegative({ ...negative, localResult: { detected: true } }, new Set(), undefined), false);
+});

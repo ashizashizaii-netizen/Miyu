@@ -19,8 +19,9 @@ import { createGeminiVoiceRouter, isLiveQuotaError, quotaRetryAt, modelList } fr
 import { createEdgeTts, DEFAULT_EDGE_VOICE } from "./edge-tts.mjs";
 import { createVoiceAudit } from "./voice-audit.mjs";
 import { createLocalWake, shouldSendWakeAudio, wakeEngine } from "./local-wake.mjs";
-import { parseAddressDecision, buildAddressPrompt, followupAllowed, nextQuestionWindow, extendQuestionWindow, chooseWakeChecks, FALLBACK_SILENCE_MS, staleVoiceTurn, replacePendingWakeChecks, MAX_PENDING_REPLY_AGE_MS } from "./voice-recognition.mjs";
+import { parseAddressDecision, buildAddressPrompt, followupAllowed, nextQuestionWindow, extendQuestionWindow, chooseWakeChecks, FALLBACK_SILENCE_MS, staleVoiceTurn, replacePendingWakeChecks, unnecessaryLocalNegative, MAX_PENDING_REPLY_AGE_MS } from "./voice-recognition.mjs";
 import { openLiveAttempt, isIdleLiveClose } from "./voice-live-session.mjs";
+import { createCueCache, generateLiveCue, shouldPlayCue, CUE_DELAY_MS } from "./voice-cue.mjs";
 export { isLiveQuotaError } from "./gemini-voice-router.mjs";
 
 const VOICES = ["Kore", "Aoede", "Leda", "Zephyr", "Despina", "Callirrhoe", "Laomedeia"];
@@ -48,8 +49,6 @@ const LIVE_AUDIO_REPLY_MS = 45_000;
 const LIVE_QUOTA_RETRY_MS = 5 * 60_000;
 const CONTINUATION_MS = 2400;
 const VOICE_CONFIRM_MS = 160;
-const CUE_FIRST_MS = 800;
-const CUE_REPEAT_MS = 1400;
 const MAX_WAKE_CHECKS = 2;
 const WAKE_ALIASES = new Set([
   "miyu", "miu", "miyuu", "miyoo", "miyou", "meeyu", "meeyoo",
@@ -66,20 +65,6 @@ export function parseWakeDecision(raw) {
   if (!WAKE_ALIASES.has(word)) return undefined;
   const reply = lines.slice(1).join("\n").trim();
   return { word, reply: reply.startsWith("REPLY:") ? reply.slice(6).trim() : "" };
-}
-
-// Short, quiet synthetic tick: 40 ms stereo PCM at 48 kHz.
-export function thinkingTickPcm() {
-  const frames = 1920;
-  const pcm = Buffer.alloc(frames * 4);
-  for (let i = 0; i < frames; i++) {
-    const t = i / frames;
-    const envelope = Math.sin(Math.PI * t) ** 2 * Math.exp(-4 * t);
-    const sample = Math.round(2200 * envelope * Math.sin(2 * Math.PI * 840 * i / 48000));
-    pcm.writeInt16LE(sample, i * 4);
-    pcm.writeInt16LE(sample, i * 4 + 2);
-  }
-  return pcm;
 }
 
 // Require decoded voice energy before interrupting a current reply.
@@ -199,6 +184,11 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
   const audit = createVoiceAudit({ onError: () => console.warn("Miyu private voice audit storage unavailable") });
   const liveKey = process.env.GEMINI_LIVE_API_KEY || apiKey;
   const backupKey = process.env.GEMINI_API_KEY_2;
+  const cueEnabled = process.env.MIYU_VOICE_CUE !== "0";
+  const getCue = createCueCache({
+    generate: options => generateLiveCue({ ...options, apiKey: liveKey }),
+    log: status => trace("voice-cue-cache", null, status),
+  });
   const switchLogChannelId = process.env.DISCORD_KEY_SWITCH_LOG_CHANNEL_ID;
   const sendSwitchLog = ({ from, to, stage, reason }) => {
     if (!/^\d{17,20}$/.test(switchLogChannelId || "")) return;
@@ -227,7 +217,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
   const edgeEnabled = process.env.EDGE_TTS_ENABLED !== "0";
   const edge = createEdgeTts({ voice: process.env.EDGE_TTS_VOICE || DEFAULT_EDGE_VOICE });
   let liveFallbackNotice = FALLBACK_NOTICE;
-  console.log("Miyu voice build: local-wake-v2; recognition models:", textModels.join(", "), "; live model:", liveModel);
+  console.log("Miyu voice build: local-wake-v3; recognition models:", textModels.join(", "), "; live model:", liveModel);
   if (tracing) console.log("Miyu voice timing logs enabled (hosting console only; milliseconds).");
   const safeLog = (label, error) => {
     const raw = String(error?.message ?? error ?? "");
@@ -295,33 +285,40 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       safeLog("Miyu voice panel failed:", error);
     }
   }
-  const tickPcm = thinkingTickPcm();
-  function stopThinkingCue(state) {
+  function playPendingReply(state) {
+    if (state.closed || state.phase !== "playing" || !state.playStream || !canReply(state, state.lastInput)) return;
+    state.player.play(createAudioResource(state.playStream, { inputType: StreamType.Raw }));
+  }
+  function stopThinkingCue(state, resumeReply = false) {
     clearTimeout(state.cueTimer);
     state.cueTimer = undefined;
     if (state.cuePlaying) {
       state.cuePlaying = false;
-      state.player?.stop(true);
+      state.cueStopping = true;
+      try {
+        if (resumeReply && state.phase === "playing" && state.playStream && canReply(state, state.lastInput)) playPendingReply(state);
+        else state.player?.stop(true);
+      } finally { state.cueStopping = false; }
     }
   }
   function startThinkingCue(state) {
-    if (state.closed || state.cueTimer || state.phase !== "waiting" || !canReply(state, state.lastInput)) return;
-    const tick = () => {
+    const turn = state.lastInput;
+    if (state.cueTimer || !shouldPlayCue(state, turn)) return;
+    const delay = Math.max(0, CUE_DELAY_MS - (performance.now() - turn.replyStartedAt));
+    state.cueTimer = setTimeout(() => {
       state.cueTimer = undefined;
-      if (state.closed || state.phase !== "waiting" || !canReply(state, state.lastInput)) return;
-      if (!state.captures.size && !state.cuePlaying) {
-        try {
-          state.cuePlaying = true;
-          state.player.play(createAudioResource(Readable.from([tickPcm]), { inputType: StreamType.Raw }));
-        } catch (error) {
-          state.cuePlaying = false;
-          safeLog("Miyu waiting cue failed:", error);
-          return;
-        }
+      if (!shouldPlayCue(state, turn)) return;
+      // One acknowledgement per verified, slow turn, never a repeated beep.
+      turn.cueUsed = true;
+      try {
+        state.cuePlaying = true;
+        trace("voice-cue-play", turn.id, "cached Gemini Live voice");
+        state.player.play(createAudioResource(Readable.from([geminiToDiscord(state.cueAudio)]), { inputType: StreamType.Raw, silencePaddingFrames: 0 }));
+      } catch (error) {
+        state.cuePlaying = false;
+        safeLog("Miyu waiting cue failed:", error);
       }
-      state.cueTimer = setTimeout(tick, CUE_REPEAT_MS);
-    };
-    state.cueTimer = setTimeout(tick, CUE_FIRST_MS);
+    }, delay);
   }
   function resetIdle(state) {
     clearTimeout(state.idleTimer);
@@ -374,6 +371,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
   function end(state, reason = "") {
     if (!state || state.closed) return;
     state.closed = true;
+    state.cueAbort?.abort();
     trace("session-ended", null, reason || "requested");
     stopThinkingCue(state);
     if (active === state) active = undefined;
@@ -384,7 +382,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     state.panelTimer = undefined;
     for (const capture of state.captures.values()) capture.cancel();
     state.captures.clear();
-    for (const check of state.wakeChecks ?? []) check.abort.abort();
+    for (const check of state.wakeChecks ?? []) { check.abort.abort(); check.turn.localWake?.cancel(); }
     state.wakeChecks?.clear();
     state.localWake?.stop();
     state.awaitingQuestion?.clear();
@@ -439,11 +437,15 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     if (!state.playStream) {
       traceFirstAudio(state);
       trace("audio-start", state.lastInput?.id, state.mode);
-      stopThinkingCue(state);
+      clearTimeout(state.cueTimer);
+      state.cueTimer = undefined;
       state.playStream = new PassThrough();
       state.phase = "playing";
       refreshPanel(state);
-      state.player.play(createAudioResource(state.playStream, { inputType: StreamType.Raw }));
+      // If the brief cue has already begun, let it finish (max 2 seconds).
+      // Buffer real audio instead of cutting a word or overlapping voices.
+      if (!state.cuePlaying) playPendingReply(state);
+      else trace("voice-cue-reply-buffered", state.lastInput?.id, "waiting for cue to finish");
     }
     state.playStream.write(geminiToDiscord(pcm));
   }
@@ -588,7 +590,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
                 responseModalities: [Modality.AUDIO],
                 systemInstruction: MIYU_VOICE_INSTRUCTION + " If a user says your name alone or greets you, respond briefly and naturally; in Malayalam you may say പറഞ്ഞോളൂ or ഹലോ.",
                 realtimeInputConfig: { automaticActivityDetection: { disabled: true } },
-                speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: selectedVoice } } },
+                speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: state.voice } } },
               },
               callbacks,
             }),
@@ -639,6 +641,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     if (state.phase === "playing") { finishAudio(state); return; }
     if (state.phase === "connecting") return;
     const previous = state.lastInput;
+    if (previous?.checkingStatus && canReply(state, previous)) return;
     if (previous && canReply(state, previous)) {
       void fallbackReply(state, previous);
     } else ready(state);
@@ -646,7 +649,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
   function liveError(state, error, label) {
     if (state.closed || state.mode !== "live") return;
     safeLog(label, error?.reason ? "Close " + (error.code ?? "") + ": " + error.reason : error);
-    if (isIdleLiveClose(error) && !state.lastInput && ["ready", "connecting"].includes(state.phase)) {
+    if (isIdleLiveClose(error) && (!state.lastInput || !state.lastInput.liveSubmitted) && ["ready", "connecting", "waiting"].includes(state.phase)) {
       detachLive(state);
       trace("live-idle-closed", null, "reconnect on next verified call");
       return;
@@ -708,14 +711,33 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       state.voiceChannel.guild.voiceStates.cache.get(userId)?.channelId === state.voiceChannel.id;
   }
   function queueWakeCheck(state, turn) {
-    if (state.closed || !isEligible(state, turn.userId)) return;
-    for (const old of replacePendingWakeChecks(state.wakeChecks, turn)) {
+    if (state.closed || !isEligible(state, turn.userId)) { turn.localWake?.cancel(); return; }
+    // Preserve local candidates: ordinary newer speech must not replace an
+    // earlier captured invocation while Gemini is busy. Legacy mode retains
+    // its existing cloud-queue replacement policy.
+    for (const old of wakeMode === "local" ? [] : replacePendingWakeChecks(state.wakeChecks, turn)) {
       trace("recognition-skipped", old.id, "superseded by newer pending capture");
     }
     const check = { turn, abort: new AbortController(), active: false };
     state.wakeChecks.add(check);
+    if (turn.localWake) {
+      void turn.localWake.result.then(result => {
+        if (!state.closed && state.wakeChecks.has(check)) {
+          check.localResult = result;
+          pumpWakeChecks(state);
+        }
+      }, () => {}); // evaluateWakeCheck handles failed streams locally.
+    }
     refreshPanel(state);
     pumpWakeChecks(state);
+  }
+
+  function logWakeResult(turn, result, { streaming, awaitMs }) {
+    trace("local-wake", turn.id, "detected=" + result.detected + " inferenceMs=" + result.inferenceMs +
+      " cpuMs=" + result.cpuMs + " workerRssMB=" + result.rssMB +
+      " botRssMB=" + Math.round(process.memoryUsage.rss()/1048576) +
+      " audioMs=" + Math.round(turn.pcm.length/32) + " postCaptureCheckMs=" + (Date.now() - turn.finishedAt) +
+      " wakeAwaitMs=" + Math.round(awaitMs) + " streaming=" + streaming);
   }
 
   function pumpWakeChecks(state) {
@@ -724,7 +746,15 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       if (!check.active && (!isEligible(state, check.turn.userId) || staleVoiceTurn(check.turn))) {
         state.wakeChecks.delete(check);
         check.abort.abort();
+        check.turn.localWake?.cancel();
         trace("recognition-skipped", check.turn.id, "expired or ineligible capture");
+      } else if (unnecessaryLocalNegative(check, state.wakeChecks, state.awaitingQuestion.get(check.turn.userId))) {
+        state.wakeChecks.delete(check);
+        check.abort.abort();
+        check.turn.localWake?.cancel();
+        logWakeResult(check.turn, check.localResult, { streaming: true, awaitMs: 0 });
+        trace("recognition-skipped", check.turn.id, "local wake not detected; cloud request avoided");
+        refreshPanel(state);
       }
     }
     for (const check of chooseWakeChecks(state.wakeChecks, MAX_WAKE_CHECKS, userId => isEligible(state, userId))) {
@@ -751,11 +781,18 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         allowed = await shouldSendWakeAudio({
           engine: wakeMode, allowFollowup,
           detect: async () => {
-            const result = await state.localWake.detect(turn.pcm, check.abort.signal);
-            trace("local-wake", turn.id, "detected=" + result.detected + " inferenceMs=" + result.inferenceMs +
-              " cpuMs=" + result.cpuMs + " workerRssMB=" + result.rssMB +
-              " botRssMB=" + Math.round(process.memoryUsage.rss()/1048576) +
-              " audioMs=" + Math.round(turn.pcm.length/32));
+            let result, streaming = !!turn.localWake;
+            const started = performance.now();
+            try {
+              result = turn.localWake ? await turn.localWake.result : await state.localWake.detect(turn.pcm, check.abort.signal);
+            } catch (error) {
+              if (!eligible() || !turn.localWake) throw error;
+              // A single failed stream can retry locally, never in the cloud.
+              trace("local-wake-stream-retry", turn.id, "local-only");
+              streaming = false;
+              result = await state.localWake.detect(turn.pcm, check.abort.signal);
+            }
+            logWakeResult(turn, result, { streaming, awaitMs: performance.now() - started });
             return result.detected;
           },
         });
@@ -776,7 +813,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         trace("recognition-skipped", turn.id, "local wake not detected; cloud request avoided");
         return;
       }
-      if (wakeMode === "local" && allowFollowup) trace("local-wake", turn.id, "same-speaker followup; local check bypassed");
+      if (wakeMode === "local" && allowFollowup) { turn.localWake?.cancel(); trace("local-wake", turn.id, "same-speaker followup; local check bypassed"); }
       recognitionStarted = Date.now();
       if (turn.timing) turn.timing.recognitionStartAt = performance.now();
       trace("recognition-start", turn.id, "mode=" + state.mode + " wakeEngine=" + wakeMode + " followup=" + allowFollowup + " queueMs=" + (recognitionStarted-turn.finishedAt));
@@ -829,12 +866,6 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         state.awaitingQuestion.delete(turn.userId);
         if (fallback) turn.preparedReply = decision.reply;
         turn.transcript = decision.transcript;
-        if (isMinecraftStatusQuestion(turn.transcript) || isDiscordStatusQuestion(turn.transcript)) {
-          const status = isMinecraftStatusQuestion(turn.transcript) ? await minecraftStatusReply() : await discordStatusReply(turn.transcript, state.voiceChannel.guild, turn.userId);
-          if (state.closed || check.abort.signal.aborted || !isEligible(state, turn.userId) || state.lastWakeAt.get(turn.userId) !== turn.startedAt) return;
-          turn.preparedReply = status;
-          turn.minecraftReply = status;
-        }
       }
       // Ordinary speech must not interrupt the bot. Only a confirmed wake word
       // from the person being answered can cancel that person's older reply.
@@ -860,6 +891,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       }
     } finally {
       state.wakeChecks.delete(check);
+      turn.localWake?.cancel();
       refreshPanel(state);
       pumpWakeChecks(state);
     }
@@ -878,7 +910,8 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     }
     refreshPanel(state);
     if (!turn) return;
-    if (turn.timing) turn.timing.replyStartAt = performance.now();
+    turn.replyStartedAt = performance.now();
+    if (turn.timing) turn.timing.replyStartAt = turn.replyStartedAt;
     trace("reply-start", turn.id, state.mode + " input=" + (turn.ackOnly || turn.transcript ? "verified" : "audio") + " queueMs=" + (Date.now()-turn.finishedAt));
     const { pcm, userId } = turn;
     turn.displayName = speakerName(state.voiceChannel, userId);
@@ -896,6 +929,23 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     resetIdle(state);
     refreshPanel(state);
     startThinkingCue(state);
+    void dispatchVerifiedTurn(state, turn, pcm);
+  }
+
+  async function dispatchVerifiedTurn(state, turn, pcm) {
+    if (isMinecraftStatusQuestion(turn.transcript) || isDiscordStatusQuestion(turn.transcript)) {
+      turn.checkingStatus = true;
+      try {
+        turn.preparedReply = isMinecraftStatusQuestion(turn.transcript)
+          ? await minecraftStatusReply()
+          : await discordStatusReply(turn.transcript, state.voiceChannel.guild, turn.userId);
+      } catch {
+        turn.preparedReply = "നിലവിലെ വിവരങ്ങൾ പരിശോധിക്കാൻ കഴിഞ്ഞില്ല.";
+      } finally { turn.checkingStatus = false; }
+      if (!canReply(state, turn)) return;
+      turn.minecraftReply = turn.preparedReply;
+    }
+    if (!canReply(state, turn)) return;
     if (state.mode === "fallback" && Date.now() < liveRetryAt) {
       void fallbackReply(state, turn);
       return;
@@ -943,6 +993,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     for (const check of state.wakeChecks) {
       if (check.turn.userId === userId) {
         check.abort.abort();
+        check.turn.localWake?.cancel();
         state.wakeChecks.delete(check);
       }
     }
@@ -972,7 +1023,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       return;
     }
     resetIdle(state);
-    let source, decoder, packetReader;
+    let source, decoder, packetReader, localStream;
     const parts = [];
     let length = 0;
     let voicedMs = 0, confirmed = false;
@@ -994,13 +1045,14 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       finished = true;
       if (timing) timing.captureEndAt = performance.now();
       cleanup();
-      if (state.closed) return;
+      if (state.closed) { localStream?.cancel(); return; }
       const stats = packetReader?.stats || { total: 0, invalid: 0, longestGap: 0 };
       const prepared = send && length >= 2560 && packetReader?.usable ? prepareVoiceInput(Buffer.concat(parts, length)) : undefined;
       const accepted = !!prepared?.pcm && isEligible(state, userId);
       trace(accepted ? "capture-accepted" : "capture-discarded", id, "reason=" + (accepted ? reason : !send ? reason : !packetReader?.usable ? "packet-loss" : !prepared?.pcm ? "too-quiet-or-short" : "not-eligible") + " audioMs=" + Math.round(length/32) + " voicedMs=" + Math.round(prepared?.voicedMs ?? voicedMs) + " peak=" + (prepared?.peak ?? 0) + " gain=" + (prepared?.gain ?? 1).toFixed(2) + " packets=" + stats.total + " invalid=" + stats.invalid + " gap=" + stats.longestGap);
       if (accepted) {
-        const next = { id, pcm: prepared.pcm, userId, startedAt, finishedAt: Date.now(), auditAllowed, timing };
+        localStream?.finish();
+        const next = { id, pcm: prepared.pcm, userId, startedAt, finishedAt: Date.now(), auditAllowed, timing, localWake: localStream };
         if (timing) {
           timing.captureReadyAt = performance.now();
           trace("capture-timing", id, "mode=" + state.mode + " reason=" + reason +
@@ -1009,12 +1061,16 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         }
         queueWakeCheck(state, next);
         resetIdle(state);
-      }
+      } else localStream?.cancel();
       refreshPanel(state);
       drainTurns(state);
       startThinkingCue(state);
     }
     try {
+      if (wakeMode === "local") {
+        try { localStream = state.localWake.openStream(); }
+        catch { trace("local-wake-stream-unavailable", id, "will check locally after capture"); }
+      }
       source = state.connection.receiver.subscribe(userId, {
         end: { behavior: EndBehaviorType.AfterSilence, duration: state.mode === "fallback" ? FALLBACK_SILENCE_MS : 1600 },
       });
@@ -1040,12 +1096,13 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
           voicedMs += pcm.length / 32;
           if (!confirmed && voicedMs >= VOICE_CONFIRM_MS) {
             confirmed = true;
-            stopThinkingCue(state);
+            stopThinkingCue(state, true);
           }
         }
         const remaining = MAX_INPUT_BYTES - length;
         const part = pcm.subarray(0, remaining);
         parts.push(part);
+        if (part.length) localStream?.write(part);
         length += part.length;
         if (length >= MAX_INPUT_BYTES) finish(true, "max-bytes");
       });
@@ -1071,7 +1128,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     if (!permissions?.has([PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.Connect, PermissionsBitField.Flags.Speak, PermissionsBitField.Flags.SendMessages]) || typeof channel.send !== "function") {
       return respond("Miyu-ന് Voice Channel-ൽ View Channel, Connect, Speak, Send Messages permissions നൽകുക.");
     }
-    const state = { voiceChannel: channel, consented: new Set([member.id]), auditConsented: new Set(), phase: "connecting", mode: "live", reply: [], replyBytes: 0, closed: false,
+    const state = { voiceChannel: channel, consented: new Set([member.id]), auditConsented: new Set(), phase: "connecting", mode: "live", reply: [], replyBytes: 0, closed: false, voice: selectedVoice, cueAbort: new AbortController(),
       captures: new Map(), pendingTurns: [], wakeChecks: new Set(), lastWakeAt: new Map(), awaitingQuestion: new Map(), panelId: randomUUID() };
     active = state;
     try {
@@ -1092,6 +1149,14 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
           await respond("Local wake model start ചെയ്യാൻ കഴിഞ്ഞില്ല. Cloud-ലേക്ക് audio അയച്ചിട്ടില്ല. Hosting console പരിശോധിക്കുക; പഴയ mode വേണമെങ്കിൽ MIYU_WAKE_ENGINE=gemini നൽകി restart ചെയ്യുക.");
           return;
         }
+        if (state.closed) return;
+      }
+      // The short cue is synthesized only if absent from the cache, before
+      // opening the conversation's Live connection (no competing Live session).
+      // A synthesis failure never prevents /join or changes Live quota state.
+      if (cueEnabled) {
+        state.cueAudio = await getCue({ model: liveModel, voice: state.voice, signal: state.cueAbort.signal,
+          allowGenerate: Date.now() >= liveRetryAt });
         if (state.closed) return;
       }
       if (Date.now() < liveRetryAt) {
@@ -1120,9 +1185,9 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       if (member.voice.channelId !== channel.id) { end(state, "The initiating user left the voice channel."); return; }
       state.player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Stop, maxMissedFrames: 250 } });
       state.player.on("error", error => {
-        if (state.cuePlaying && state.phase === "waiting") {
-          state.cuePlaying = false;
-          stopThinkingCue(state);
+        if (state.cuePlaying) {
+          // Discord next switches the failed resource to Idle; if the real
+          // response is buffered, the Idle handler will start it there.
           safeLog("Miyu waiting cue failed:", error);
           return;
         }
@@ -1130,7 +1195,13 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       });
       if (tracing) state.player.on(AudioPlayerStatus.Playing, () => tracePlaybackStart(state));
       state.player.on(AudioPlayerStatus.Idle, () => {
-        if (state.cuePlaying) { state.cuePlaying = false; return; }
+        if (state.cueStopping) return;
+        if (state.cuePlaying) {
+          state.cuePlaying = false;
+          try { playPendingReply(state); }
+          catch (error) { safeLog("Miyu audio player failed:", error); end(state, "Audio playback failed."); }
+          return;
+        }
         if (state.closed || state.phase !== "playing") return;
         if (!state.turnFinished) {
           trace("playback-stalled", state.lastInput?.id, state.mode);

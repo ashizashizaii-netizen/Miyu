@@ -2,3 +2,5 @@
 node_modules/
 
 .miyu-wake-model/
+
+.miyu-voice-cues/

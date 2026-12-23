@@ -18,36 +18,60 @@ export function localSpotterConfig(directory, keywordsFile = KEYWORDS_FILE) {
     featConfig: { sampleRate: 16000, featureDim: 80 },
     modelConfig: { transducer: { encoder: model("encoder"), decoder: model("decoder"), joiner: model("joiner") },
       tokens: join(directory, "tokens.txt"), numThreads: 1, provider: "cpu", debug: false },
-    keywordsFile, maxActivePaths: 16, numTrailingBlanks: 0, keywordsScore: 2, keywordsThreshold: 0.10,
+    keywordsFile, maxActivePaths: 24, numTrailingBlanks: 0, keywordsScore: 2.5, keywordsThreshold: 0.07,
   };
 }
 
-// Feed short chunks and drain each one, so an early keyword is not lost by
-// decoding a long question. The padding flushes a name at the end of speech.
-export function detectKeyword(spotter, pcm) {
-  if (!Buffer.isBuffer(pcm) || pcm.length < 2 || pcm.length % 2 || pcm.length > MAX_PCM_BYTES) throw new Error("Invalid wake PCM");
+// One native stream per capture. A positive result is latched immediately,
+// including when more audio follows the keyword.
+export function createKeywordStream(spotter, { amplify = false } = {}) {
   const stream = spotter.createStream();
+  let detected = false, ended = false, bytes = 0;
+  const drain = () => {
+    while (!detected && spotter.isReady(stream)) {
+      spotter.decode(stream);
+      detected = !!spotter.getResult(stream).keyword;
+    }
+    return detected;
+  };
   const feed = samples => {
     stream.acceptWaveform({ samples, sampleRate: 16000 });
-    while (spotter.isReady(stream)) {
-      spotter.decode(stream);
-      if (spotter.getResult(stream).keyword) return true;
+    return drain();
+  };
+  function write(pcm) {
+    if (ended || detected) return detected;
+    if (!Buffer.isBuffer(pcm) || !pcm.length || pcm.length % 2 || bytes + pcm.length > MAX_PCM_BYTES) throw new Error("Invalid wake PCM");
+    bytes += pcm.length;
+    for (let offset = 0; offset < pcm.length; offset += 6400) {
+      const n = Math.min(6400, pcm.length - offset) / 2;
+      const samples = new Float32Array(n);
+      let energy = 0, peak = 0;
+      for (let i = 0; i < n; i++) {
+        const v = pcm.readInt16LE(offset + i * 2);
+        samples[i] = v / 32768;
+        energy += v * v; peak = Math.max(peak, Math.abs(v));
+      }
+      // Modest, bounded gain for quiet microphones. Never boost silence.
+      const rms = Math.sqrt(energy / n);
+      const gain = amplify && rms >= 80 ? Math.max(1, Math.min(3, 900 / rms, 30000 / peak)) : 1;
+      if (gain > 1.05) for (let i = 0; i < n; i++) samples[i] *= gain;
+      if (feed(samples)) return true;
     }
     return false;
-  };
-  for (let offset = 0; offset < pcm.length; offset += 6400) {
-    const n = Math.min(6400, pcm.length - offset) / 2;
-    const samples = new Float32Array(n);
-    for (let i = 0; i < n; i++) samples[i] = pcm.readInt16LE(offset + i * 2) / 32768;
-    if (feed(samples)) return true;
   }
-  if (feed(new Float32Array(12800))) return true;
-  stream.inputFinished();
-  while (spotter.isReady(stream)) {
-    spotter.decode(stream);
-    if (spotter.getResult(stream).keyword) return true;
+  function finish() {
+    if (ended || detected) return detected;
+    ended = true;
+    if (feed(new Float32Array(12800))) return true;
+    stream.inputFinished();
+    return drain();
   }
-  return false;
+  return { write, finish };
+}
+
+export function detectKeyword(spotter, pcm) {
+  const stream = createKeywordStream(spotter);
+  return stream.write(pcm) || stream.finish();
 }
 
 export function measuredDetection(spotter, pcm) {

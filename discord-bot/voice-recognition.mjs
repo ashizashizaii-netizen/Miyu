@@ -99,6 +99,18 @@ export function chooseWakeChecks(checks, limit, eligible) {
   return selected;
 }
 
+// An already-negative local capture needs no recognition queue slot unless
+// it could be the question after a prior, not-yet-classified name-only call.
+// Preserve all actual candidates and keep same-speaker ordering intact.
+export function unnecessaryLocalNegative(check, checks, waiting) {
+  if (check.active || check.localResult?.detected !== false || followupAllowed(waiting, check.turn)) return false;
+  for (const prior of checks) {
+    if (prior === check) break;
+    if (prior.turn.userId === check.turn.userId) return false;
+  }
+  return true;
+}
+
 // A newer pending recording replaces an older unsent recording from the same
 // speaker; the in-flight check is kept to establish a legitimate follow-up.
 export const MAX_RECOGNITION_QUEUE_AGE_MS = 5000;
