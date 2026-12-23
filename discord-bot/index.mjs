@@ -6,7 +6,7 @@ import { MIYU_TEXT_INSTRUCTION } from "./knowledge.mjs";
 import { createLogger } from "./logger.mjs";
 
 config({ path: fileURLToPath(new URL("./.env", import.meta.url)) });
-import { Client, Events, GatewayIntentBits } from "discord.js";
+import { ApplicationCommandOptionType, Client, Events, GatewayIntentBits, PermissionFlagsBits } from "discord.js";
 
 const { DISCORD_TOKEN, DISCORD_CHANNEL_ID, DISCORD_LOG_CHANNEL_ID } = process.env;
 const { GEMINI_API_KEY } = process.env;
@@ -54,6 +54,99 @@ function chunks(text) {
   if (text.trim()) parts.push(text);
   return parts;
 }
+
+// Moderation runs independently of the optional voice module.
+let clearGuildId;
+const clearingChannels = new Set();
+const clearPermissions = [PermissionFlagsBits.ManageMessages, PermissionFlagsBits.ReadMessageHistory];
+
+async function registerClearCommand() {
+  try {
+    const channel = await client.channels.fetch(DISCORD_CHANNEL_ID);
+    if (!channel?.guildId) throw new Error("Configured text channel is not in a guild");
+    clearGuildId = channel.guildId;
+    await client.application.commands.create({
+      name: "clear",
+      description: "Delete the most recent messages in this channel",
+      defaultMemberPermissions: PermissionFlagsBits.ManageMessages,
+      options: [{
+        name: "amount",
+        description: "Number of messages to delete (1-100)",
+        type: ApplicationCommandOptionType.Integer,
+        required: true,
+        minValue: 1,
+        maxValue: 100,
+      }],
+    }, clearGuildId);
+    console.log("Miyu /clear command registered");
+  } catch (error) {
+    console.warn("Miyu /clear registration failed:", error.message);
+  }
+}
+client.once(Events.ClientReady, registerClearCommand);
+
+client.on(Events.InteractionCreate, async (interaction) => {
+  if (!interaction.isChatInputCommand() || interaction.commandName !== "clear") return;
+  let locked = false;
+  let deleted = 0;
+  try {
+    if (!interaction.inGuild() || interaction.guildId !== clearGuildId ||
+        !interaction.memberPermissions?.has(PermissionFlagsBits.ManageMessages)) {
+      await interaction.reply({ content: "You need Manage Messages permission to use /clear.", flags: 64 });
+      return;
+    }
+    const amount = interaction.options.getInteger("amount", true);
+    const channel = interaction.channel;
+    if (!Number.isInteger(amount) || amount < 1 || amount > 100) {
+      await interaction.reply({ content: "Choose a number from 1 to 100.", flags: 64 });
+      return;
+    }
+    if (!channel?.messages?.fetch || typeof channel.bulkDelete !== "function") {
+      await interaction.reply({ content: "This channel does not support /clear.", flags: 64 });
+      return;
+    }
+    if (!interaction.appPermissions?.has(clearPermissions)) {
+      await interaction.reply({ content: "Miyu needs Manage Messages and Read Message History permissions in this channel.", flags: 64 });
+      return;
+    }
+    if (clearingChannels.has(channel.id)) {
+      await interaction.reply({ content: "A clear command is already running in this channel.", flags: 64 });
+      return;
+    }
+    clearingChannels.add(channel.id);
+    locked = true;
+    await interaction.deferReply({ flags: 64 });
+    // Fetch only the requested messages from before the command, never newer ones.
+    const messages = await channel.messages.fetch({ limit: amount, before: interaction.id, cache: false });
+    // Discord only supports bulk deletion for messages younger than 14 days.
+    const cutoff = Date.now() - 14 * 24 * 60 * 60 * 1000;
+    const recent = messages.filter(message => message.createdTimestamp > cutoff + 60000);
+    const removed = recent.size ? await channel.bulkDelete(recent, true) : new Map();
+    deleted += removed.size;
+    // Older messages (and any filtered out by bulkDelete) can be deleted individually.
+    for (const message of messages.values()) {
+      if (removed.has(message.id)) continue;
+      try {
+        await message.delete();
+        deleted++;
+      } catch (error) {
+        if (Number(error.code) === 10008) continue; // Already removed elsewhere.
+        throw error;
+      }
+    }
+    await interaction.editReply(`Deleted ${deleted} of ${amount} requested messages in this channel.`);
+  } catch (error) {
+    console.warn("Miyu /clear failed:", error.message);
+    const content = `Clear stopped. ${deleted} message(s) deleted. Check Miyu's channel permissions and try again if needed.`;
+    if (interaction.deferred || interaction.replied) {
+      await interaction.editReply(content).catch(() => {});
+    } else {
+      await interaction.reply({ content, flags: 64 }).catch(() => {});
+    }
+  } finally {
+    if (locked) clearingChannels.delete(interaction.channelId);
+  }
+});
 
 client.once(Events.ClientReady, (bot) => {
   console.log(`Miyu is online as ${bot.user.tag}`);
