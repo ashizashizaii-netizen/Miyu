@@ -320,8 +320,48 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     // A deliberate pause by all listeners is not inactivity. Keep the existing hard session cap.
     if (state.consented.size) state.idleTimer = setTimeout(() => {
       if (state.captures.size || state.wakeChecks.size || state.pendingTurns.length || ["waiting", "playing"].includes(state.phase)) resetIdle(state);
-      else end(state, "90 seconds of inactivity. Use /join to talk again.");
+      else void idleFarewell(state);
     }, IDLE_MS);
+  }
+  async function idleFarewell(state) {
+    if (state.closed || state.idleFarewell) return;
+    state.idleFarewell = true;
+    const reason = "90 seconds of inactivity. Use /join to talk again.";
+    const controller = new AbortController();
+    const deadline = setTimeout(() => { controller.abort(); end(state, reason); }, 20000);
+    const busy = () => state.closed || state.captures.size || state.wakeChecks.size || state.pendingTurns.length || state.phase !== "ready";
+    try {
+      const parts = await router.generate(textModels, {
+        contents: [{ role: "user", parts: [{ text: "Generate one fresh short informal Malayalam farewell for a quiet Discord voice channel after 90 seconds of inactivity. Vary wording and mood naturally, with optional light mock annoyance at the silence, no guilt or demands. Output only the spoken sentence. Variation seed: " + randomUUID() }] }],
+        systemInstruction: { parts: [{ text: MIYU_FALLBACK_INSTRUCTION }] },
+        generationConfig: { maxOutputTokens: 100, temperature: 0.95 },
+      }, controller.signal, { timeoutMs: 6000 });
+      if (busy()) return;
+      const speech = parts.map(p => p.text || "").join("").trim().slice(0, 300);
+      if (!speech) return;
+      let pcm;
+      try {
+        const audios = await router.speak(ttsModels, speech, controller.signal);
+        if (audios.length) pcm = Buffer.concat(audios.map(ttsToPcm));
+      } catch {
+        if (edgeEnabled) pcm = await edge.synthesize(speech, controller.signal);
+      }
+      if (busy() || !pcm?.length) return;
+      state.phase = "playing";
+      state.turnFinished = true;
+      state.player.play(createAudioResource(Readable.from([geminiToDiscord(pcm)]), { inputType: StreamType.Raw }));
+      await entersState(state.player, AudioPlayerStatus.Playing, 3000);
+      await entersState(state.player, AudioPlayerStatus.Idle, 12000);
+    } catch (error) {
+      safeLog("Miyu idle farewell failed:", error);
+    } finally {
+      clearTimeout(deadline);
+      state.idleFarewell = false;
+      if (!state.closed) {
+        if (state.captures.size || state.wakeChecks.size || state.pendingTurns.length || state.phase === "waiting") resetIdle(state);
+        else end(state, reason);
+      }
+    }
   }
   function end(state, reason = "") {
     if (!state || state.closed) return;
