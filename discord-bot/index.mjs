@@ -1,3 +1,4 @@
+import { isDiscordStatusQuestion, discordStatusReply } from "./discord-status.mjs";
 import { isMinecraftStatusQuestion, minecraftStatusReply } from "./minecraft-status.mjs";
 import { config } from "dotenv";
 import { fileURLToPath } from "node:url";
@@ -17,7 +18,7 @@ const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
 const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_MODEL)}:generateContent`;
 
 const client = new Client({
-  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent, GatewayIntentBits.GuildVoiceStates],
+  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent, GatewayIntentBits.GuildVoiceStates, GatewayIntentBits.GuildMembers],
   allowedMentions: { parse: [], repliedUser: false },
 });
 const logger = createLogger(client, {
@@ -80,6 +81,10 @@ client.on(Events.MessageCreate, async (message) => {
   try {
     const history = conversations.get(userId) ?? [];
     await message.channel.sendTyping().catch(() => {});
+    if (isDiscordStatusQuestion(text) && !isMinecraftStatusQuestion(text)) {
+      await message.reply(await discordStatusReply(text, message.guild, message.author.id));
+      return;
+    }
     if (isMinecraftStatusQuestion(text)) {
       await message.reply(await minecraftStatusReply());
       return;
