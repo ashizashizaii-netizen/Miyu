@@ -1,3 +1,4 @@
+import { isMinecraftStatusQuestion, minecraftStatusReply } from "./minecraft-status.mjs";
 import { PassThrough, Readable } from "node:stream";
 import { readFileSync, writeFileSync, renameSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -611,6 +612,12 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         state.awaitingQuestion.delete(turn.userId);
         if (fallback) turn.preparedReply = decision.reply;
         turn.transcript = decision.transcript;
+        if (isMinecraftStatusQuestion(turn.transcript)) {
+          const status = await minecraftStatusReply();
+          if (state.closed || check.abort.signal.aborted || !isEligible(state, turn.userId) || state.lastWakeAt.get(turn.userId) !== turn.startedAt) return;
+          turn.preparedReply = status;
+          turn.minecraftReply = status;
+        }
       }
       // Ordinary speech must not interrupt the bot. Only a confirmed wake word
       // from the person being answered can cancel that person's older reply.
@@ -671,7 +678,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     }
     try {
       state.responseTimer = setTimeout(() => switchToFallback(state, new Error("Gemini Live audio reply timed out")), LIVE_FIRST_REPLY_MS);
-      sendNamedVoiceTurn(state.live, pcm, turn.displayName, turn.ackOnly ? turn.preparedReply : undefined, turn.transcript);
+      sendNamedVoiceTurn(state.live, pcm, turn.displayName, turn.ackOnly || turn.minecraftReply ? turn.preparedReply : undefined, turn.transcript);
     } catch (error) {
       liveError(state, error, "Miyu voice request failed:");
     }
