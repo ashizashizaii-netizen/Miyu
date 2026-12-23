@@ -196,7 +196,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     void logger.error(label.replace(/:$/, ""), "See hosting console for details.");
   };
   // Only participant-facing text (not operational logs) goes to voice chat.
-  const notice = (state, text) => state.voiceChannel.send({ content: text, allowedMentions: { parse: [] } }).catch(() => {});
+  const notice = (state, text, embed) => state.voiceChannel.send({ ...(embed ? { embeds: [{ ...embed, description: text }] } : { content: text }), allowedMentions: { parse: [] } }).catch(() => {});
   function maybeDeletePrivacyNotice(state) {
     if (!state.privacyNotice || Date.now() < state.privacyNoticeExpiresAt || (!state.panel && !state.closed)) return;
     const message = state.privacyNotice;
@@ -419,7 +419,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       const announceFallback = async () => {
         if (!state.sayFallbackNotice || turn.ackOnly) return;
         state.sayFallbackNotice = false;
-        await notice(state, liveFallbackNotice);
+        await notice(state, liveFallbackNotice, { title: "Miyu Live", color: 0xed4245 });
       };
       try {
         const audios = await router.speak(ttsModels, speech, signal);
@@ -457,7 +457,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
             }
           }
         }
-        await notice(state, "ശബ്ദമറുപടി ഇപ്പോൾ ലഭ്യമല്ല. Miyu: " + reply.slice(0, 1500));
+        await notice(state, "ശബ്ദമറുപടി ഇപ്പോൾ ലഭ്യമല്ല. Miyu: " + reply.slice(0, 1500), { title: "Miyu · Text Reply", color: 0xe67e22 });
         if (canReply(state, turn)) ready(state);
       }
     } catch (error) {
@@ -845,7 +845,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     active = state;
     try {
       // Public disclosure before receiving audio. Joining opts in only the command user.
-      state.privacyNotice = await channel.send({content: "Miyu AI voice is joining. /join, /listen or /unmute opts in to sending your own microphone audio and display name to Google Gemini. Other users are not listened to. Opted-in audio is sent to Google to check whether you say Miyu, even when you are not addressing the bot; it replies only if you call Miyu. Replies are audible in the call; if Live quota is exhausted, Google text/TTS models may be used. If Gemini TTS is unavailable, only the generated reply text (which may include your display name) may be sent to Microsoft Edge Read Aloud for speech; your microphone audio is never sent to Microsoft. If speech is unavailable, a text reply may appear in this voice channel chat. /mute stops your own input without disconnecting Miyu; /leave ends the call. No audio is saved by this bot. /listen, /unmute or the Listen button also consents to private quality-audit text of direct calls to Miyu for up to 7 days (no account IDs or audio, no ordinary conversation). Use /mute to stop both. /join alone does not opt you into the audit.", allowedMentions: {parse: []}});
+      state.privacyNotice = await channel.send({embeds: [{ title: "Miyu · Privacy", color: 0x3498db, description: "Miyu AI voice is joining. /join, /listen or /unmute opts in to sending your own microphone audio and display name to Google Gemini. Other users are not listened to. Opted-in audio is sent to Google to check whether you say Miyu, even when you are not addressing the bot; it replies only if you call Miyu. Replies are audible in the call; if Live quota is exhausted, Google text/TTS models may be used. If Gemini TTS is unavailable, only the generated reply text (which may include your display name) may be sent to Microsoft Edge Read Aloud for speech; your microphone audio is never sent to Microsoft. If speech is unavailable, a text reply may appear in this voice channel chat. /mute stops your own input without disconnecting Miyu; /leave ends the call. No audio is saved by this bot. /listen, /unmute or the Listen button also consents to private quality-audit text of direct calls to Miyu for up to 7 days (no account IDs or audio, no ordinary conversation). Use /mute to stop both. /join alone does not opt you into the audit." }], allowedMentions: {parse: []}});
       state.privacyNoticeExpiresAt = Date.now() + 60_000;
       const privacyTimer = setTimeout(() => maybeDeletePrivacyNotice(state), 60_000);
       privacyTimer.unref?.();
@@ -1031,7 +1031,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
           return;
         }
         if (name === "privacy") {
-          await interaction.editReply({ content: "Say **Miyu** to get a reply. /join, /listen or **Unmute / Listen** shares your microphone audio and display name with Google Gemini, including audio checked for the wake word even when not addressing Miyu. Replies are audible; generated text may be sent to Microsoft Edge for speech or appear here if speech fails. /listen or Unmute also enables private text audit of direct Miyu calls for up to 7 days, not ordinary conversation. No audio or account ID is stored by Miyu. **Mute** stops your input and audit.", allowedMentions: { parse: [] } });
+          await interaction.editReply({ embeds: [{ title: "Miyu · Privacy", color: 0x3498db, description: "Say **Miyu** to get a reply. /join, /listen or **Unmute / Listen** shares your microphone audio and display name with Google Gemini, including audio checked for the wake word even when not addressing Miyu. Replies are audible; generated text may be sent to Microsoft Edge for speech or appear here if speech fails. /listen or Unmute also enables private text audit of direct Miyu calls for up to 7 days, not ordinary conversation. No audio or account ID is stored by Miyu. **Mute** stops your input and audit." }], allowedMentions: { parse: [] } });
           return;
         }
         await handle(name, member, text => interaction.editReply(text));
