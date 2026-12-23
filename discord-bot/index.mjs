@@ -1,3 +1,4 @@
+import { isMinecraftStatusQuestion, minecraftStatusReply } from "./minecraft-status.mjs";
 import { config } from "dotenv";
 import { fileURLToPath } from "node:url";
 import { MIYU_TEXT_INSTRUCTION } from "./knowledge.mjs";
@@ -79,6 +80,10 @@ client.on(Events.MessageCreate, async (message) => {
   try {
     const history = conversations.get(userId) ?? [];
     await message.channel.sendTyping().catch(() => {});
+    if (isMinecraftStatusQuestion(text)) {
+      await message.reply(await minecraftStatusReply());
+      return;
+    }
     const contents = [...history.map((item) => ({
       role: item.role === "model" ? "model" : "user",
       parts: [{ text: item.text }],
