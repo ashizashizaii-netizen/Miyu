@@ -108,3 +108,19 @@ test("a cancelled synthesis session closes without returning any cue", async () 
   }), /abort/i);
   assert.equal(closed, 1);
 });
+
+test("repeat prompt has its own cache entry for the same voice", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "sara-repeat-"));
+  try {
+    const phrases = [];
+    const generate = async ({phrase}) => { phrases.push(phrase); return sound(); };
+    const options = {model: "test", voice: "test"};
+    await createCueCache({directory, generate})(options);
+    const phrase = "മനസ്സിലായില്ല, ഒന്നൂടെ പറയുമോ?";
+    await createCueCache({directory, generate, phrase})(options);
+    await createCueCache({directory, generate, phrase})(options);
+    assert.equal(phrases.length, 2);
+    assert.notEqual(phrases[0], phrase);
+    assert.equal(phrases[1], phrase);
+  } finally { await rm(directory, {recursive: true, force: true}); }
+});
