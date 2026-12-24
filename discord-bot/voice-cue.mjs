@@ -41,10 +41,10 @@ export function shouldPlayCue(state, turn) {
     !state.captures.size && state.consented.has(turn?.userId);
 }
 
-export function createCueCache({ directory = process.env.MIYU_VOICE_CUE_DIR || DEFAULT_DIR, generate, log = () => {} } = {}) {
+export function createCueCache({ directory = process.env.MIYU_VOICE_CUE_DIR || DEFAULT_DIR, generate, phrase = PHRASE, log = () => {} } = {}) {
   const attempted = new Map();
   return async function get({ model, voice, signal, allowGenerate = true }) {
-    const key = createHash("sha256").update(JSON.stringify([VERSION, model, voice, PHRASE])).digest("hex");
+    const key = createHash("sha256").update(JSON.stringify([VERSION, model, voice, phrase])).digest("hex");
     const path = join(directory, key + ".pcm");
     const existing = async () => {
       try {
@@ -62,7 +62,7 @@ export function createCueCache({ directory = process.env.MIYU_VOICE_CUE_DIR || D
     if (attempted.has(key)) return attempted.get(key);
     const job = (async () => {
       let pcm;
-      try { pcm = cleanCuePcm(await generate({ model, voice, signal })); }
+      try { pcm = cleanCuePcm(await generate({ model, voice, signal, phrase })); }
       catch { log("unavailable"); return undefined; }
       if (signal?.aborted) return undefined;
       const temp = path + "." + randomUUID() + ".tmp";
@@ -81,7 +81,7 @@ export function createCueCache({ directory = process.env.MIYU_VOICE_CUE_DIR || D
   };
 }
 
-export async function generateLiveCue({ apiKey, model, voice, signal, open, timeoutMs = 10_000 }) {
+export async function generateLiveCue({ apiKey, model, voice, signal, open, phrase = PHRASE, timeoutMs = 10_000 }) {
   const deadline = AbortSignal.timeout(timeoutMs);
   const combined = signal ? AbortSignal.any([signal, deadline]) : deadline;
   combined.throwIfAborted();
@@ -137,7 +137,7 @@ export async function generateLiveCue({ apiKey, model, voice, signal, open, time
       },
     });
     combined.throwIfAborted();
-    session.sendClientContent({ turns: [{ role: "user", parts: [{ text: "Say exactly this phrase, quietly and naturally, in under two seconds: " + PHRASE }] }], turnComplete: true });
+    session.sendClientContent({ turns: [{ role: "user", parts: [{ text: "Say exactly this phrase, quietly and naturally, in under two seconds: " + phrase }] }], turnComplete: true });
     return cleanCuePcm(await result);
   } finally {
     settled = true;
