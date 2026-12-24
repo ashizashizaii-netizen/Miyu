@@ -229,7 +229,17 @@ if (process.env.MUSIC_ENABLED === "true") {
   void import("./lavalink.mjs")
     .then(({ probeLavalink }) => probeLavalink())
     .then(status => console.log("Sara Lavalink connection ready:", status.version))
-    .catch(() => console.warn("Sara Lavalink unavailable; AI remains enabled."));
+    .catch(error => {
+      const message = String(error?.message || "");
+      const code = String(error?.cause?.code || error?.code || "");
+      const safeCodes = ["ECONNREFUSED", "ECONNRESET", "ENOTFOUND", "EAI_AGAIN", "ETIMEDOUT", "EHOSTUNREACH", "ENETUNREACH", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_SOCKET", "CERT_HAS_EXPIRED", "DEPTH_ZERO_SELF_SIGNED_CERT", "ERR_TLS_CERT_ALTNAME_INVALID"];
+      const reason = /^Lavalink HTTP [0-9]{3}$/.test(message) ? message
+        : message === "Invalid Lavalink configuration" ? message
+        : error?.name === "TimeoutError" ? "Connection timeout"
+        : safeCodes.includes(code) ? code
+        : "Connection or response error";
+      console.warn("Sara Lavalink unavailable; AI remains enabled. Reason:", reason);
+    });
 }
 
 await client.login(DISCORD_TOKEN);
