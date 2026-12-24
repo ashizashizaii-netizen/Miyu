@@ -186,6 +186,12 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     generate: options => generateLiveCue({ ...options, apiKey: liveKey }),
     log: status => trace("voice-cue-cache", null, status),
   });
+  const repeatPhrase = "മനസ്സിലായില്ല, ഒന്നൂടെ പറയുമോ?";
+  const getRepeat = createCueCache({
+    phrase: repeatPhrase,
+    generate: options => generateLiveCue({ ...options, apiKey: liveKey }),
+    log: status => trace("repeat-cue-cache", null, status),
+  });
   const switchLogChannelId = process.env.DISCORD_KEY_SWITCH_LOG_CHANNEL_ID;
   const sendSwitchLog = ({ from, to, stage, reason }) => {
     if (!/^\d{17,20}$/.test(switchLogChannelId || "")) return;
@@ -766,6 +772,8 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     const name = fallback ? speakerName(state.voiceChannel, turn.userId) : "";
     const waiting = state.awaitingQuestion.get(turn.userId);
     const allowFollowup = followupAllowed(waiting, turn);
+    if (allowFollowup && waiting.retry) state.awaitingQuestion.delete(turn.userId);
+    let localMatch = false;
     if (waiting && turn.startedAt > waiting.until) state.awaitingQuestion.delete(turn.userId);
     const task = buildAddressPrompt({ allowFollowup, wantReply: fallback, displayName: name });
     let recognitionStarted = Date.now();
@@ -790,6 +798,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
               result = await state.localWake.detect(turn.pcm, check.abort.signal);
             }
             logWakeResult(turn, result, { streaming, awaitMs: performance.now() - started });
+            localMatch = result.detected;
             return result.detected;
           },
         });
@@ -878,12 +887,13 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         trace("recognition-error", turn.id, "status=" + errorCode + " ms=" + (Date.now()-recognitionStarted));
         // A failed follow-up must not keep uploading unrelated later speech.
         if (allowFollowup && state.awaitingQuestion.get(turn.userId) === waiting) state.awaitingQuestion.delete(turn.userId);
+        if (localMatch || (allowFollowup && !waiting.retry)) requestRepeat(state, turn);
         if (error?.code === "INVALID_RESPONSE") return; // one bad recording must not silence later callers
         if (!(state.wakeUnavailableUntil > Date.now())) {
           state.wakeUnavailableUntil = Date.now() + 10_000; // warning throttle only; router handles model/key cooldown
           const httpStatus = error?.status || String(error?.message ?? "").match(/Gemini REST (\d{3})/i)?.[1];
           const reason = httpStatus ? "Gemini HTTP " + httpStatus : error?.name === "TimeoutError" ? "Recognition timed out" : "Recognition request failed";
-          void logger.warn("Sara wake-word check unavailable", reason + ". Voice replies remain silent until recognition works.");
+          void logger.warn("Sara wake-word check unavailable", reason + ". Recognition failed for this turn.");
         }
       }
     } finally {
@@ -892,6 +902,36 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       refreshPanel(state);
       pumpWakeChecks(state);
     }
+  }
+
+  function requestRepeat(state, turn) {
+    if (state.closed || state.recovering || !isEligible(state, turn.userId) || state.phase !== "ready" ||
+        state.cuePlaying || state.pendingTurns.length || state.captures.size ||
+        state.repeatUntil > Date.now() || state.lastWakeAt.get(turn.userId) > turn.startedAt) return;
+    state.repeatUntil = Date.now() + 12000;
+    const promptAt = Date.now();
+    const openRetry = () => {
+      if (state.closed || !isEligible(state, turn.userId) || state.lastWakeAt.get(turn.userId) > turn.startedAt) return;
+      state.awaitingQuestion.set(turn.userId, { ...nextQuestionWindow(turn, promptAt), after: promptAt, retry: true });
+      trace("repeat-requested", turn.id, "single same-speaker followup");
+    };
+    if (state.repeatAudio) {
+      try {
+        state.cuePlaying = true;
+        state.player.play(createAudioResource(Readable.from([geminiToDiscord(state.repeatAudio)]),
+          { inputType: StreamType.Raw, silencePaddingFrames: 0 }));
+        openRetry();
+        return;
+      } catch (error) {
+        state.cuePlaying = false;
+        safeLog("Sara repeat playback failed:", error);
+      }
+    }
+    void notice(state, repeatPhrase).then(message => {
+      if (!message) return;
+      openRetry();
+      setTimeout(() => message.delete().catch(() => {}), 60000).unref();
+    });
   }
 
   function drainTurns(state) {
@@ -1003,11 +1043,11 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     refreshPanel(state);
   }
   function capture(state, userId) {
-    if (state.closed || state.phase === "connecting") return;
+    if (state.closed || state.recovering || state.phase === "connecting") return;
     if (!isEligible(state, userId)) {
       if (userId !== client.user?.id && !(state.consentTraceUntil > Date.now())) {
         state.consentTraceUntil = Date.now() + 10_000;
-        trace("capture-skipped", null, "speaker not opted in or not in channel; use /listen");
+        trace("capture-skipped", null, state.consented.has(userId) ? "speaker outside channel" : "speaker not opted in; use /listen");
       }
       return;
     }
@@ -1151,6 +1191,10 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       // The short cue is synthesized only if absent from the cache, before
       // opening the conversation's Live connection (no competing Live session).
       // A synthesis failure never prevents /join or changes Live quota state.
+      void getRepeat({ model: liveModel, voice: state.voice, signal: state.cueAbort.signal,
+        allowGenerate: Date.now() >= liveRetryAt }).then(audio => {
+        if (!state.closed) state.repeatAudio = audio;
+      }).catch(error => safeLog("Sara repeat cue unavailable:", error));
       if (cueEnabled) {
         state.cueAudio = await getCue({ model: liveModel, voice: state.voice, signal: state.cueAbort.signal,
           allowGenerate: Date.now() >= liveRetryAt });
@@ -1175,7 +1219,20 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         adapterCreator: channel.guild.voiceAdapterCreator, selfDeaf: false, selfMute: false,
       });
       state.connection.on("error", error => { safeLog("Sara Discord voice failed:", error); end(state, "Discord voice connection failed."); });
-      state.connection.on(VoiceConnectionStatus.Disconnected, () => end(state, "Voice connection lost."));
+      // Keep existing opt-ins only while Discord recovers this same connection.
+      // VoiceStateUpdate still ends the session immediately on a move or leave.
+      state.connection.on(VoiceConnectionStatus.Disconnected, async () => {
+        if (state.closed || state.recovering) return;
+        state.recovering = true;
+        try {
+          await entersState(state.connection, VoiceConnectionStatus.Ready, 5000);
+          if (state.closed) return;
+          if (channel.guild.members.me?.voice.channelId !== channel.id) return end(state, "Bot moved or disconnected.");
+          trace("voice-reconnected", null, "same channel");
+        } catch {
+          if (!state.closed) end(state, "Voice connection lost.");
+        } finally { state.recovering = false; }
+      });
       state.connection.on(VoiceConnectionStatus.Destroyed, () => end(state, "Voice connection closed."));
       await entersState(state.connection, VoiceConnectionStatus.Ready, 20_000);
       if (state.closed) return;
