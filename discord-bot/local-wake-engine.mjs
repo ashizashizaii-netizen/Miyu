@@ -25,7 +25,7 @@ export function localSpotterConfig(directory, keywordsFile = KEYWORDS_FILE) {
 
 // One native stream per capture. A positive result is latched immediately,
 // including when more audio follows the keyword.
-export function createKeywordStream(spotter, { amplify = false } = {}) {
+export function createKeywordStream(spotter, { amplify = false, leadIn = false } = {}) {
   const stream = spotter.createStream();
   let detected = false, ended = false, bytes = 0;
   const drain = () => {
@@ -39,6 +39,8 @@ export function createKeywordStream(spotter, { amplify = false } = {}) {
     stream.acceptWaveform({ samples, sampleRate: 16000 });
     return drain();
   };
+  // Give streamed calls a quiet lead-in even when Discord starts at the first syllable.
+  if (leadIn) feed(new Float32Array(1280));
   function write(pcm) {
     if (ended || detected) return detected;
     if (!Buffer.isBuffer(pcm) || !pcm.length || pcm.length % 2 || bytes + pcm.length > MAX_PCM_BYTES) throw new Error("Invalid wake PCM");
