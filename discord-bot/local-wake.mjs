@@ -64,7 +64,7 @@ export function createLocalWake({ directory, log = console.log } = {}) {
         child.on("message", message => {
           if (message?.type === "ready" && !closed) {
             ready = true;
-            log("Miyu local wake ready: " + MODEL_NAME + " loadMs=" + message.loadMs + " workerRssMB=" + message.rssMB +
+            log("Sara local wake ready (80ms lead-in): " + MODEL_NAME + " loadMs=" + message.loadMs + " workerRssMB=" + message.rssMB +
               " botRssMB=" + Math.round(process.memoryUsage.rss()/1048576) + " threads=1");
             done();
           } else if (message?.type === "failed") {
