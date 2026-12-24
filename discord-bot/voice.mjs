@@ -28,12 +28,12 @@ const VOICES = ["Kore", "Aoede", "Leda", "Zephyr", "Despina", "Callirrhoe", "Lao
 const VOICE_PREFIX = "miyu:setvoice:";
 const VOICE_FILE = process.env.MIYU_VOICE_SETTINGS_FILE || "miyu-voice-settings.json";
 const commands = {
-  setvoice: "Choose Miyu’s Live voice.",
+  setvoice: "Choose Sara’s Live voice.",
   join: "Join your voice channel and opt in to sending your voice to Gemini.",
-  listen: "Allow Gemini voice input and private 7-day text audit of direct Miyu calls.",
-  mute: "Stop Miyu from listening to your voice.",
-  unmute: "Resume Gemini voice input and private 7-day text audit of direct Miyu calls.",
-  leave: "Disconnect Miyu and end this AI voice conversation.",
+  listen: "Allow Gemini voice input and private 7-day text audit of direct Sara calls.",
+  mute: "Stop Sara from listening to your voice.",
+  unmute: "Resume Gemini voice input and private 7-day text audit of direct Sara calls.",
+  leave: "Disconnect Sara and end this AI voice conversation.",
 };
 const IDLE_MS = 90_000;
 const SESSION_MS = 8 * 60_000;
@@ -41,8 +41,8 @@ const MAX_INPUT_BYTES = 35 * 16000 * 2;
 const MAX_BUFFERED_TURNS = 6;
 const PANEL_PREFIX = "miyu:voice:";
 const MAX_OUTPUT_BYTES = 40 * 24000 * 2;
-const FALLBACK_NOTICE = "Miyu Live-ന്റെ ഉപയോഗപരിധി താൽക്കാലികമായി കഴിഞ്ഞു. ഇനി സാധാരണ Voice Mode-ൽ സംസാരിക്കാം.";
-const LIVE_UNAVAILABLE_NOTICE = "Miyu Live ഇപ്പോൾ ലഭ്യമല്ല. സാധാരണ Voice Mode-ൽ സംസാരിക്കാം.";
+const FALLBACK_NOTICE = "Sara Live-ന്റെ ഉപയോഗപരിധി താൽക്കാലികമായി കഴിഞ്ഞു. ഇനി സാധാരണ Voice Mode-ൽ സംസാരിക്കാം.";
+const LIVE_UNAVAILABLE_NOTICE = "Sara Live ഇപ്പോൾ ലഭ്യമല്ല. സാധാരണ Voice Mode-ൽ സംസാരിക്കാം.";
 const LIVE_RETRY_MS = 60_000;
 const LIVE_FIRST_REPLY_MS = 15_000;
 const LIVE_AUDIO_REPLY_MS = 45_000;
@@ -50,10 +50,7 @@ const LIVE_QUOTA_RETRY_MS = 5 * 60_000;
 const CONTINUATION_MS = 2400;
 const VOICE_CONFIRM_MS = 160;
 const MAX_WAKE_CHECKS = 2;
-const WAKE_ALIASES = new Set([
-  "miyu", "miu", "miyuu", "miyoo", "miyou", "meeyu", "meeyoo",
-  "മിയു", "മീയു", "മിയൂ", "മീയൂ", "മിയ്യൂ", "മിയ്യു",
-]);
+const WAKE_ALIASES = new Set(["sara", "saara", "sarah", "sera", "സാറ", "സാര", "സാറാ", "സാരാ", "സെറ", "സാറേ", "സാരേ"]);
 
 // Require an exact recognized alias on the first line, not a substring or
 // arbitrary generated prose. Uncertain or malformed decisions fail closed.
@@ -137,14 +134,14 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
   let selectedVoice = "Kore";
   try { const saved = JSON.parse(readFileSync(VOICE_FILE, "utf8")); if (VOICES.includes(saved.voice)) selectedVoice = saved.voice; } catch {}
   function voiceChoices() {
-    return { content: "Selected Miyu Live voice: **" + selectedVoice + "**", components: [VOICES.slice(0, 4), VOICES.slice(4)].map(row => ({ type: 1, components: row.map(voice => ({ type: 2, custom_id: VOICE_PREFIX + voice, label: voice, style: voice === selectedVoice ? 3 : 2 })) })), allowedMentions: { parse: [] } };
+    return { content: "Selected Sara Live voice: **" + selectedVoice + "**", components: [VOICES.slice(0, 4), VOICES.slice(4)].map(row => ({ type: 1, components: row.map(voice => ({ type: 2, custom_id: VOICE_PREFIX + voice, label: voice, style: voice === selectedVoice ? 3 : 2 })) })), allowedMentions: { parse: [] } };
   }
   let configuredGuildId;
   let liveRetryAt = 0;
   let traceId = 0;
   const tracing = process.env.MIYU_VOICE_TRACE !== "0";
   // Strictly metadata only: never log raw audio, transcript, name, user ID or key.
-  const trace = (event, id, details = "") => { if (tracing) console.log("Miyu voice trace", id ? "#" + id : "-", event, details); };
+  const trace = (event, id, details = "") => { if (tracing) console.log("Sara voice trace", id ? "#" + id : "-", event, details); };
   // Monotonic, console-only timings. No Discord logging or changes to voice decisions.
   // lastVoiceAt is the last received energy-positive frame, not the listener's actual audio clock.
   const timingMs = (from, to) => Number.isFinite(from) && Number.isFinite(to)
@@ -178,10 +175,10 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
   const recognitionTotalMs = 8500;
   const wakeMode = wakeEngine();
   const wakeDisclosure = wakeMode === "local"
-    ? "Opted-in microphone audio is checked locally for Miyu’s name. Audio and display names may be sent to Google Gemini only after a local match (including possible false matches), or during the same speaker’s short follow-up window; Gemini verifies direct calls."
-    : "Opted-in microphone audio and display names are sent to Google Gemini for wake checks, even when not addressing Miyu.";
-  console.log("Miyu wake engine:", wakeMode, wakeMode === "local" ? "(offline keyword spotting; no silent cloud fallback)" : "(legacy cloud recognition)");
-  const audit = createVoiceAudit({ onError: () => console.warn("Miyu private voice audit storage unavailable") });
+    ? "Opted-in microphone audio is checked locally for Sara’s name. Audio and display names may be sent to Google Gemini only after a local match (including possible false matches), or during the same speaker’s short follow-up window; Gemini verifies direct calls."
+    : "Opted-in microphone audio and display names are sent to Google Gemini for wake checks, even when not addressing Sara.";
+  console.log("Sara wake engine:", wakeMode, wakeMode === "local" ? "(offline keyword spotting; no silent cloud fallback)" : "(legacy cloud recognition)");
+  const audit = createVoiceAudit({ onError: () => console.warn("Sara private voice audit storage unavailable") });
   const liveKey = process.env.GEMINI_LIVE_API_KEY || apiKey;
   const backupKey = process.env.GEMINI_API_KEY_2;
   const cueEnabled = process.env.MIYU_VOICE_CUE !== "0";
@@ -197,7 +194,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       try {
         const channel = await client.channels.fetch(switchLogChannelId);
         if (channel?.isTextBased() && typeof channel.send === "function") await channel.send({ content, allowedMentions: { parse: [] } });
-      } catch { console.warn("Miyu key switch log delivery failed (check channel permissions)."); }
+      } catch { console.warn("Sara key switch log delivery failed (check channel permissions)."); }
     })();
   };
   const textModels = modelList(process.env.GEMINI_VOICE_TEXT_MODEL || process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
@@ -210,15 +207,15 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     onKeySwitch: sendSwitchLog,
     onUnavailable(stage, model, status) {
       const reason = typeof status === "number" ? "HTTP " + status : String(status);
-      console.warn("Miyu Gemini " + stage + " unavailable:", model, reason);
+      console.warn("Sara Gemini " + stage + " unavailable:", model, reason);
       void logger.warn("Gemini " + stage + " model unavailable", model + " · " + reason + ". Checking another configured model if available.");
     },
   });
   const edgeEnabled = process.env.EDGE_TTS_ENABLED !== "0";
   const edge = createEdgeTts({ voice: process.env.EDGE_TTS_VOICE || DEFAULT_EDGE_VOICE });
   let liveFallbackNotice = FALLBACK_NOTICE;
-  console.log("Miyu voice build: local-wake-v3; recognition models:", textModels.join(", "), "; live model:", liveModel);
-  if (tracing) console.log("Miyu voice timing logs enabled (hosting console only; milliseconds).");
+  console.log("Sara voice build: local-wake-v3; recognition models:", textModels.join(", "), "; live model:", liveModel);
+  if (tracing) console.log("Sara voice timing logs enabled (hosting console only; milliseconds).");
   const safeLog = (label, error) => {
     const raw = String(error?.message ?? error ?? "");
     console.warn(label, [...new Set([apiKey, liveKey, backupKey].filter(Boolean))].reduce((value, key) => value.split(key).join("[redacted]"), raw).slice(0, 250));
@@ -238,7 +235,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     const status = stopped ? "Disconnected" : state.phase === "playing" ? "Speaking" :
       state.captures.size ? "Listening" : state.phase === "waiting" ? "Thinking" :
       state.wakeChecks?.size ? "Checking name" : state.wakeUnavailableUntil > Date.now() ? "Wake check unavailable" :
-      state.consented.size ? "Say Miyu to talk" : "Muted · connected";
+      state.consented.size ? "Say Sara to talk" : "Muted · connected";
     const avatar = client.user?.displayAvatarURL({ extension: "png", size: 128 });
     const button = (name, label, style, emoji) => ({
       type: 2, custom_id: PANEL_PREFIX + state.panelId + ":" + name,
@@ -246,10 +243,10 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     });
     return {
       embeds: [{
-        author: { name: "MIYU AI" },
+        author: { name: "SARA AI" },
         title: "Voice Control",
         description: stopped ? "This session has ended. Use `/join` to reconnect." :
-          "Say **Miyu** to talk.\n**Listen** shares mic audio and display name with external AI for wake checks and enables a 7-day private text audit of direct calls. **Mute** stops both.\nRead **Privacy** before opting in.",
+          "Say **Sara** to talk.\n**Listen** shares mic audio and display name with external AI for wake checks and enables a 7-day private text audit of direct calls. **Mute** stops both.\nRead **Privacy** before opting in.",
         color: stopped ? 0x656575 : 0x8b5cf6,
         ...(avatar ? { thumbnail: { url: avatar } } : {}),
         fields: [
@@ -282,7 +279,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       if (state.closed) await state.panel.edit(panelPayload(state));
       else refreshPanel(state);
     } catch (error) {
-      safeLog("Miyu voice panel failed:", error);
+      safeLog("Sara voice panel failed:", error);
     }
   }
   function playPendingReply(state) {
@@ -316,7 +313,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         state.player.play(createAudioResource(Readable.from([geminiToDiscord(state.cueAudio)]), { inputType: StreamType.Raw, silencePaddingFrames: 0 }));
       } catch (error) {
         state.cuePlaying = false;
-        safeLog("Miyu waiting cue failed:", error);
+        safeLog("Sara waiting cue failed:", error);
       }
     }, delay);
   }
@@ -358,7 +355,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       await entersState(state.player, AudioPlayerStatus.Playing, 3000);
       await entersState(state.player, AudioPlayerStatus.Idle, 12000);
     } catch (error) {
-      safeLog("Miyu idle farewell failed:", error);
+      safeLog("Sara idle farewell failed:", error);
     } finally {
       clearTimeout(deadline);
       state.idleFarewell = false;
@@ -494,7 +491,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         }
         // Live already confirmed the invocation. If the normal model cannot
         // decode it clearly, ask for repetition rather than inventing a greeting.
-        reply = decision?.kind === "answer" && decision.reply ? decision.reply : "ചോദ്യം കൃത്യമായി കേട്ടില്ല. മിയു എന്ന് വിളിച്ച് ഒന്നുകൂടി ചോദിക്കൂ.";
+        reply = decision?.kind === "answer" && decision.reply ? decision.reply : "ചോദ്യം കൃത്യമായി കേട്ടില്ല. സാറ എന്ന് വിളിച്ച് ഒന്നുകൂടി ചോദിക്കൂ.";
       }
       if (!canReply(state, turn)) return;
       if (!reply) throw new Error("Empty text fallback reply.");
@@ -504,7 +501,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       const announceFallback = async () => {
         if (!state.sayFallbackNotice || turn.ackOnly) return;
         state.sayFallbackNotice = false;
-        await notice(state, liveFallbackNotice, { title: "Miyu Live", color: 0xed4245 });
+        await notice(state, liveFallbackNotice, { title: "Sara Live", color: 0xed4245 });
       };
       try {
         const audios = await router.speak(ttsModels, speech, signal);
@@ -517,7 +514,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         if (!canReply(state, turn)) return;
         // The router logs the actual quota/model failure once. A cached
         // cooldown is expected; go directly to the backup without log spam.
-        if (!Number.isFinite(error?.retryAt)) safeLog("Miyu fallback TTS failed:",error);
+        if (!Number.isFinite(error?.retryAt)) safeLog("Sara fallback TTS failed:",error);
         if (edgeEnabled) {
           try {
             const pcm = await edge.synthesize(speech, signal);
@@ -528,7 +525,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
             await announceFallback();
             if (!state.edgeBackupAnnounced) {
               state.edgeBackupAnnounced = true;
-              console.log("Miyu Edge TTS backup active");
+              console.log("Sara Edge TTS backup active");
               void logger.info("Edge TTS backup active", "Gemini produced the text reply; Microsoft Edge Read Aloud synthesized it.");
             }
             return;
@@ -537,17 +534,17 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
             if (edgeError?.code !== "EDGE_COOLDOWN") {
               // Do not log generated text, audio or service payloads.
               const status = String(edgeError?.message ?? "").match(/\b(?:400|401|403|404|429|5\d\d)\b/)?.[0];
-              console.warn("Miyu Edge TTS unavailable:", status ? "HTTP " + status : edgeError?.name || "Error");
+              console.warn("Sara Edge TTS unavailable:", status ? "HTTP " + status : edgeError?.name || "Error");
               void logger.warn("Edge TTS backup unavailable", status ? "HTTP " + status : "See hosting console for details.");
             }
           }
         }
-        await notice(state, "ശബ്ദമറുപടി ഇപ്പോൾ ലഭ്യമല്ല. Miyu: " + reply.slice(0, 1500), { title: "Miyu · Text Reply", color: 0xe67e22 });
+        await notice(state, "ശബ്ദമറുപടി ഇപ്പോൾ ലഭ്യമല്ല. Sara: " + reply.slice(0, 1500), { title: "Sara · Text Reply", color: 0xe67e22 });
         if (canReply(state, turn)) ready(state);
       }
     } catch (error) {
       if (!canReply(state, turn)) return;
-      safeLog("Miyu fallback text failed:",error);
+      safeLog("Sara fallback text failed:",error);
       if (canReply(state, turn)) ready(state);
     }
   }
@@ -571,7 +568,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       const { GoogleGenAI, Modality } = await import("@google/genai");
       if (state.closed) throw new Error("Voice session closed");
       const modelName = liveModel.replace(/^models\//, "");
-      console.log("Miyu connecting to Gemini Live:", modelName);
+      console.log("Sara connecting to Gemini Live:", modelName);
       let lastError;
       for (const key of [...new Set([liveKey, backupKey].filter(Boolean))]) {
         if (state.closed || state.mode !== "live") throw new Error("Voice session closed");
@@ -596,9 +593,9 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
             }),
             onMessage: msg => {
               try { receiveModel(state, msg); }
-              catch (error) { safeLog("Miyu voice response failed:", error); end(state, "Invalid Gemini voice response."); }
+              catch (error) { safeLog("Sara voice response failed:", error); end(state, "Invalid Gemini voice response."); }
             },
-            onFailure: error => liveError(state, error, "Miyu Gemini Live closed/error:"),
+            onFailure: error => liveError(state, error, "Sara Gemini Live closed/error:"),
           });
           if (!current()) { try { session.close(); } catch {} throw new Error("Live session replaced"); }
           state.live = session;
@@ -660,7 +657,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
   }
   function receiveModel(state, message) {
     if (state.closed || state.mode !== "live") return;
-    if (message.error) return liveError(state, message.error, "Miyu Gemini Live response error:");
+    if (message.error) return liveError(state, message.error, "Sara Gemini Live response error:");
     if (message.goAway) {
       // Let an already audible response finish, then reconnect on demand.
       if (state.lastInput) state.reconnectSoon = true;
@@ -701,7 +698,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     if (content.turnComplete) {
       if (!state.replyBytes && !state.playStream) {
         // A completed Live turn without any audible audio must not be treated as success.
-        console.warn("Miyu Gemini Live completed without audio; using fallback");
+        console.warn("Sara Gemini Live completed without audio; using fallback");
         switchToFallback(state, new Error("Gemini Live returned no audio"));
       } else finishAudio(state);
     }
@@ -799,8 +796,8 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       } catch {
         if (eligible() && !(state.localWakeWarnUntil > Date.now())) {
           state.localWakeWarnUntil = Date.now() + 30_000;
-          console.warn("Miyu local wake unavailable; no audio sent to Gemini. Rejoin or set MIYU_WAKE_ENGINE=gemini and restart.");
-          void notice(state, "Local wake detection is unavailable. Rejoin Miyu or ask the host to switch the wake engine.");
+          console.warn("Sara local wake unavailable; no audio sent to Gemini. Rejoin or set MIYU_WAKE_ENGINE=gemini and restart.");
+          void notice(state, "Local wake detection is unavailable. Rejoin Sara or ask the host to switch the wake engine.");
         }
         return;
       }
@@ -838,7 +835,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
           // Log protocol errors, never the recording, transcript or model text.
           if (!(state.wakeFormatWarnUntil > Date.now())) {
             state.wakeFormatWarnUntil = Date.now() + 30_000;
-            console.warn("Miyu wake response invalid:", rawDecision ? "Unexpected recognition format" : "Empty recognition result");
+            console.warn("Sara wake response invalid:", rawDecision ? "Unexpected recognition format" : "Empty recognition result");
             void logger.warn("Wake-word response invalid", rawDecision ? "Unexpected recognition format." : "Empty recognition result.");
           }
         }
@@ -855,7 +852,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       if (turn.startedAt < lastWake) return;
       state.lastWakeAt.set(turn.userId, turn.startedAt);
       turn.wakeConfirmed = true;
-      console.log("Miyu wake confirmed:", decision.kind === "wait" ? "name only" : "question", state.mode);
+      console.log("Sara wake confirmed:", decision.kind === "wait" ? "name only" : "question", state.mode);
       // Discard a redundant queued acknowledgement if the same speaker has
       // already called again or completed their question.
       state.pendingTurns = state.pendingTurns.filter(queued => !(queued.ackOnly && queued.userId === turn.userId));
@@ -886,7 +883,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
           state.wakeUnavailableUntil = Date.now() + 10_000; // warning throttle only; router handles model/key cooldown
           const httpStatus = error?.status || String(error?.message ?? "").match(/Gemini REST (\d{3})/i)?.[1];
           const reason = httpStatus ? "Gemini HTTP " + httpStatus : error?.name === "TimeoutError" ? "Recognition timed out" : "Recognition request failed";
-          void logger.warn("Miyu wake-word check unavailable", reason + ". Voice replies remain silent until recognition works.");
+          void logger.warn("Sara wake-word check unavailable", reason + ". Voice replies remain silent until recognition works.");
         }
       }
     } finally {
@@ -962,7 +959,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       turn.liveSubmitted = true;
       sendNamedVoiceTurn(session, pcm, turn.displayName, turn.ackOnly || turn.minecraftReply ? turn.preparedReply : undefined, turn.transcript);
     } catch (error) {
-      if (canReply(state, turn)) liveError(state, error, "Miyu voice request failed:");
+      if (canReply(state, turn)) liveError(state, error, "Sara voice request failed:");
     }
   }
   function stopCancelledReply(state, cancelled) {
@@ -1078,18 +1075,18 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       packetReader = createOpusPacketReader(decoder, () => {
         if (!(state.opusWarnUntil > Date.now())) {
           state.opusWarnUntil = Date.now() + 30_000;
-          console.warn("Miyu Opus invalid packet skipped; continuing voice capture");
+          console.warn("Sara Opus invalid packet skipped; continuing voice capture");
           void logger.warn("Invalid Opus packet skipped", "Continuing capture with valid audio; severely damaged turns are discarded.");
         }
       });
       state.captures.set(userId, { cancel: () => finish(false, "cancelled") });
       refreshPanel(state);
-      source.on("error", error => { safeLog("Miyu voice receive failed:", error); finish(false, "receive-error"); });
+      source.on("error", error => { safeLog("Sara voice receive failed:", error); finish(false, "receive-error"); });
       source.on("data", packet => {
         if (finished) return;
         let chunk;
         try { chunk = packetReader.decode(packet); }
-        catch (error) { safeLog("Miyu Opus decode failed:", error); finish(false); return; }
+        catch (error) { safeLog("Sara Opus decode failed:", error); finish(false); return; }
         const pcm = discordToGemini(chunk);
         if (hasVoiceEnergy(pcm)) {
           if (timing) timing.lastVoiceAt = performance.now();
@@ -1110,7 +1107,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       source.once("close", () => finish(true, "stream-close"));
       timer = setTimeout(() => finish(true, "max-duration"), 35_000);
     } catch (error) {
-      safeLog("Miyu voice capture failed:", error);
+      safeLog("Sara voice capture failed:", error);
       finish(false);
     }
   }
@@ -1121,19 +1118,19 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       return respond("ആദ്യം ഒരു Discord Voice Channel-ൽ കയറുക.");
     }
     if (active) {
-      if (active.voiceChannel.id !== channel.id) return respond("Miyu ഇതിനകം മറ്റൊരു voice channel-ലാണ്.");
-      return respond("Miyu ഇതിനകം ഈ call-ലുണ്ട്. /listen ഉപയോഗിച്ച് നിങ്ങളുടെ ശബ്ദം അനുവദിക്കുക.");
+      if (active.voiceChannel.id !== channel.id) return respond("Sara ഇതിനകം മറ്റൊരു voice channel-ലാണ്.");
+      return respond("Sara ഇതിനകം ഈ call-ലുണ്ട്. /listen ഉപയോഗിച്ച് നിങ്ങളുടെ ശബ്ദം അനുവദിക്കുക.");
     }
     const permissions = channel.permissionsFor(client.user);
     if (!permissions?.has([PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.Connect, PermissionsBitField.Flags.Speak, PermissionsBitField.Flags.SendMessages]) || typeof channel.send !== "function") {
-      return respond("Miyu-ന് Voice Channel-ൽ View Channel, Connect, Speak, Send Messages permissions നൽകുക.");
+      return respond("Sara-ന് Voice Channel-ൽ View Channel, Connect, Speak, Send Messages permissions നൽകുക.");
     }
     const state = { voiceChannel: channel, consented: new Set([member.id]), auditConsented: new Set(), phase: "connecting", mode: "live", reply: [], replyBytes: 0, closed: false, voice: selectedVoice, cueAbort: new AbortController(),
       captures: new Map(), pendingTurns: [], wakeChecks: new Set(), lastWakeAt: new Map(), awaitingQuestion: new Map(), panelId: randomUUID() };
     active = state;
     try {
       // Public disclosure before receiving audio. Joining opts in only the command user.
-      state.privacyNotice = await channel.send({embeds: [{ title: "Miyu · Voice Notice", color: 0x3498db, description: wakeDisclosure + " Listen also enables a private 7-day text audit of direct calls. Read **Privacy** in the control panel for details." }], allowedMentions: {parse: []}});
+      state.privacyNotice = await channel.send({embeds: [{ title: "Sara · Voice Notice", color: 0x3498db, description: wakeDisclosure + " Listen also enables a private 7-day text audit of direct calls. Read **Privacy** in the control panel for details." }], allowedMentions: {parse: []}});
       state.privacyNoticeExpiresAt = Date.now() + 60_000;
       const privacyTimer = setTimeout(() => maybeDeletePrivacyNotice(state), 60_000);
       privacyTimer.unref?.();
@@ -1144,7 +1141,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         try { await state.localWake.start(); }
         catch (error) {
           if (state.closed) return;
-          safeLog("Miyu local wake startup failed:", error);
+          safeLog("Sara local wake startup failed:", error);
           end(state);
           await respond("Local wake model start ചെയ്യാൻ കഴിഞ്ഞില്ല. Cloud-ലേക്ക് audio അയച്ചിട്ടില്ല. Hosting console പരിശോധിക്കുക; പഴയ mode വേണമെങ്കിൽ MIYU_WAKE_ENGINE=gemini നൽകി restart ചെയ്യുക.");
           return;
@@ -1162,13 +1159,13 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       if (Date.now() < liveRetryAt) {
         state.mode = "fallback";
         state.sayFallbackNotice = true;
-        console.log("Miyu voice started in fallback mode (Gemini Live cooldown)");
+        console.log("Sara voice started in fallback mode (Gemini Live cooldown)");
         void logger.warn("Voice started in fallback mode", "Gemini Live retry cooldown is active.");
       } else {
         try { await ensureLive(state); }
         catch (error) {
           if (state.closed) return;
-          liveError(state, error, "Miyu Gemini Live connection failed:");
+          liveError(state, error, "Sara Gemini Live connection failed:");
         }
       }
       if (state.closed) return;
@@ -1177,7 +1174,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         channelId: channel.id, guildId: channel.guild.id,
         adapterCreator: channel.guild.voiceAdapterCreator, selfDeaf: false, selfMute: false,
       });
-      state.connection.on("error", error => { safeLog("Miyu Discord voice failed:", error); end(state, "Discord voice connection failed."); });
+      state.connection.on("error", error => { safeLog("Sara Discord voice failed:", error); end(state, "Discord voice connection failed."); });
       state.connection.on(VoiceConnectionStatus.Disconnected, () => end(state, "Voice connection lost."));
       state.connection.on(VoiceConnectionStatus.Destroyed, () => end(state, "Voice connection closed."));
       await entersState(state.connection, VoiceConnectionStatus.Ready, 20_000);
@@ -1188,10 +1185,10 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         if (state.cuePlaying) {
           // Discord next switches the failed resource to Idle; if the real
           // response is buffered, the Idle handler will start it there.
-          safeLog("Miyu waiting cue failed:", error);
+          safeLog("Sara waiting cue failed:", error);
           return;
         }
-        safeLog("Miyu audio player failed:", error); end(state, "Audio playback failed.");
+        safeLog("Sara audio player failed:", error); end(state, "Audio playback failed.");
       });
       if (tracing) state.player.on(AudioPlayerStatus.Playing, () => tracePlaybackStart(state));
       state.player.on(AudioPlayerStatus.Idle, () => {
@@ -1199,7 +1196,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         if (state.cuePlaying) {
           state.cuePlaying = false;
           try { playPendingReply(state); }
-          catch (error) { safeLog("Miyu audio player failed:", error); end(state, "Audio playback failed."); }
+          catch (error) { safeLog("Sara audio player failed:", error); end(state, "Audio playback failed."); }
           return;
         }
         if (state.closed || state.phase !== "playing") return;
@@ -1222,38 +1219,38 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       state.connection.receiver.speaking.on("start", userId => capture(state, userId));
       resetIdle(state);
       state.sessionTimer = setTimeout(() => end(state, "8 minute session limit reached. Use /join for a new session."), SESSION_MS);
-      await respond("Miyu is ready. മിയു എന്ന് വിളിച്ചിട്ട് ചോദിക്കൂ. മറ്റുള്ളവർ Listen ബട്ടൺ അല്ലെങ്കിൽ /listen ഉപയോഗിക്കുക.");
+      await respond("Sara is ready. സാറ എന്ന് വിളിച്ചിട്ട് ചോദിക്കൂ. മറ്റുള്ളവർ Listen ബട്ടൺ അല്ലെങ്കിൽ /listen ഉപയോഗിക്കുക.");
       void showPanel(state, state.voiceChannel);
-      console.log("Miyu voice ready");
+      console.log("Sara voice ready");
       void logger.info("Voice connected", state.mode === "live" ? "Gemini Live mode." : "Text/TTS fallback mode.");
     } catch (error) {
-      safeLog("Miyu voice join failed:", error);
+      safeLog("Sara voice join failed:", error);
       end(state);
-      await respond("Miyu voice connect ചെയ്യാൻ കഴിഞ്ഞില്ല. കൂടുതൽ വിവരങ്ങൾ സ്വകാര്യ logs-ൽ ലഭ്യമാണ്.").catch(() => {});
+      await respond("Sara voice connect ചെയ്യാൻ കഴിഞ്ഞില്ല. കൂടുതൽ വിവരങ്ങൾ സ്വകാര്യ logs-ൽ ലഭ്യമാണ്.").catch(() => {});
     }
   }
 
   async function handle(name, member, respond) {
     if (name === "join") return join(member, respond);
     const state = active;
-    if (!state || member?.voice?.channelId !== state.voiceChannel.id) return respond("Miyu ഉള്ള Voice Channel-ൽ ആദ്യം കയറുക.");
+    if (!state || member?.voice?.channelId !== state.voiceChannel.id) return respond("Sara ഉള്ള Voice Channel-ൽ ആദ്യം കയറുക.");
     if (name === "leave") {
       end(state);
-      return respond("Miyu disconnected. Voice listening stopped.");
+      return respond("Sara disconnected. Voice listening stopped.");
     }
     if (name === "mute") {
       revokeVoice(state, member.id);
       void logger.info("Voice input disabled");
-      return respond("Miyu ഇനി നിങ്ങളുടെ microphone audio സ്വീകരിക്കില്ല. Unmute / Listen അമർത്തുമ്പോൾ വീണ്ടും സംസാരിക്കാം. Miyu call-ൽ തുടരും.");
+      return respond("Sara ഇനി നിങ്ങളുടെ microphone audio സ്വീകരിക്കില്ല. Unmute / Listen അമർത്തുമ്പോൾ വീണ്ടും സംസാരിക്കാം. Sara call-ൽ തുടരും.");
     }
     if (name === "listen" || name === "unmute") {
-      if (state.phase === "connecting") return respond("Miyu is connecting. Please try /listen again once ready.");
+      if (state.phase === "connecting") return respond("Sara is connecting. Please try /listen again once ready.");
       state.consented.add(member.id);
       state.auditConsented.add(member.id);
       refreshPanel(state);
       void logger.info("Voice input enabled");
       resetIdle(state);
-      return respond((wakeMode === "local" ? "പേര് തിരിച്ചറിയാൻ നിങ്ങളുടെ ശബ്ദം ലോക്കലായി പരിശോധിക്കും. പേര് കണ്ടെത്തിയാലോ അതിന് തൊട്ടുപിന്നാലെ ചോദ്യം ചോദിക്കുമ്പോഴോ മാത്രം Gemini-യിലേക്ക് അയയ്ക്കും." : "നിങ്ങളുടെ ശബ്ദം പേര് തിരിച്ചറിയാനും മറുപടിക്കുമായി Google Gemini-യിലേക്ക് അയയ്ക്കാൻ അനുവദിച്ചു.") + " മിയു എന്ന് വിളിച്ച് ചോദിക്കൂ. മിയുവിനോട് നേരിട്ട് പറയുന്ന Text മാത്രം 7 ദിവസം private audit-ൽ സൂക്ഷിക്കും. /mute ഉപയോഗിച്ച് രണ്ടും നിർത്താം.");
+      return respond((wakeMode === "local" ? "പേര് തിരിച്ചറിയാൻ നിങ്ങളുടെ ശബ്ദം ലോക്കലായി പരിശോധിക്കും. പേര് കണ്ടെത്തിയാലോ അതിന് തൊട്ടുപിന്നാലെ ചോദ്യം ചോദിക്കുമ്പോഴോ മാത്രം Gemini-യിലേക്ക് അയയ്ക്കും." : "നിങ്ങളുടെ ശബ്ദം പേര് തിരിച്ചറിയാനും മറുപടിക്കുമായി Google Gemini-യിലേക്ക് അയയ്ക്കാൻ അനുവദിച്ചു.") + " സാറ എന്ന് വിളിച്ച് ചോദിക്കൂ. സാറയോട് നേരിട്ട് പറയുന്ന Text മാത്രം 7 ദിവസം private audit-ൽ സൂക്ഷിക്കും. /mute ഉപയോഗിച്ച് രണ്ടും നിർത്താം.");
     }
   }
 
@@ -1287,13 +1284,13 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         if (isVoiceMenu) return await interaction.reply(voiceChoices());
         const voice = interaction.customId.slice(VOICE_PREFIX.length);
         if (!VOICES.includes(voice)) return await interaction.reply({ content: "Invalid voice.", flags: 64 });
-        if (active && member?.voice?.channelId !== active.voiceChannel.id) return await interaction.reply({ content: "Join Miyu’s voice channel before changing its voice.", flags: 64 });
+        if (active && member?.voice?.channelId !== active.voiceChannel.id) return await interaction.reply({ content: "Join Sara’s voice channel before changing its voice.", flags: 64 });
         writeFileSync(VOICE_FILE + ".tmp", JSON.stringify({ voice }), { mode: 0o600 });
         renameSync(VOICE_FILE + ".tmp", VOICE_FILE);
         selectedVoice = voice;
         await interaction.update(voiceChoices());
         await interaction.followUp({ content: active ? "Saved. Use /leave and /join to apply the new voice." : "Saved. The next /join will use " + voice + ".", flags: 64 });
-      } catch (error) { safeLog("Miyu voice selection failed:", error); if (!interaction.replied && !interaction.deferred) await interaction.reply({ content: "Voice selection failed.", flags: 64 }).catch(() => {}); }
+      } catch (error) { safeLog("Sara voice selection failed:", error); if (!interaction.replied && !interaction.deferred) await interaction.reply({ content: "Voice selection failed.", flags: 64 }).catch(() => {}); }
       return;
     }
     const isPanel = interaction.isButton() && interaction.customId.startsWith(PANEL_PREFIX);
@@ -1310,7 +1307,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
           return;
         }
         if (name === "privacy") {
-          await interaction.editReply({ embeds: [{ title: "Miyu · Privacy", color: 0x3498db, description: "Say **Miyu** to talk. /join, /listen or /unmute opts in to processing your own microphone audio. Other users are not listened to. " + wakeDisclosure + " Replies are audible in the call; if Live quota is exhausted, Google text/TTS models may be used. If Gemini TTS is unavailable, only the generated reply text (which may include your display name) may be sent to Microsoft Edge Read Aloud for speech; your microphone audio is never sent to Microsoft. If speech is unavailable, a text reply may appear in this voice channel chat. /mute stops your own input without disconnecting Miyu; /leave ends the call. No audio is saved by this bot. /listen, /unmute or the Listen button also consents to private quality-audit text of direct calls to Miyu for up to 7 days (no account IDs or audio, no ordinary conversation). Use /mute or the Mute button to stop both. /join alone does not opt you into the audit." }], allowedMentions: { parse: [] } });
+          await interaction.editReply({ embeds: [{ title: "Sara · Privacy", color: 0x3498db, description: "Say **Sara** to talk. /join, /listen or /unmute opts in to processing your own microphone audio. Other users are not listened to. " + wakeDisclosure + " Replies are audible in the call; if Live quota is exhausted, Google text/TTS models may be used. If Gemini TTS is unavailable, only the generated reply text (which may include your display name) may be sent to Microsoft Edge Read Aloud for speech; your microphone audio is never sent to Microsoft. If speech is unavailable, a text reply may appear in this voice channel chat. /mute stops your own input without disconnecting Sara; /leave ends the call. No audio is saved by this bot. /listen, /unmute or the Listen button also consents to private quality-audit text of direct calls to Sara for up to 7 days (no account IDs or audio, no ordinary conversation). Use /mute or the Mute button to stop both. /join alone does not opt you into the audit." }], allowedMentions: { parse: [] } });
           return;
         }
         await handle(name, member, text => interaction.editReply(text));
@@ -1322,7 +1319,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       }
       await handle(interaction.commandName, member, text => interaction.editReply(text));
     } catch (error) {
-      safeLog("Miyu voice command failed:", error);
+      safeLog("Sara voice command failed:", error);
       if (interaction.deferred) await interaction.editReply("Voice command failed. Check the console.").catch(() => {});
     }
   });
@@ -1336,10 +1333,10 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       for (const [name, description] of Object.entries(commands)) {
         await client.application.commands.create({ name, description }, guildId);
       }
-      console.log("Miyu voice commands registered");
+      console.log("Sara voice commands registered");
       void logger.info("Voice commands registered");
     } catch (error) {
-      safeLog("Miyu voice slash registration failed (use !join, !listen, !mute, !unmute, !leave):", error);
+      safeLog("Sara voice slash registration failed (use !join, !listen, !mute, !unmute, !leave):", error);
     }
   }
   if (client.isReady()) void register();
@@ -1352,7 +1349,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       try {
         await handle(match[1].toLowerCase(), message.member, text => message.reply(text));
       } catch (error) {
-        safeLog("Miyu voice command failed:", error);
+        safeLog("Sara voice command failed:", error);
         await message.reply("Voice command failed. Check the console.").catch(() => {});
       }
       return true;
