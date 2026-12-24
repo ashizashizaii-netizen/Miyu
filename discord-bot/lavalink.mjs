@@ -4,7 +4,13 @@ export async function probeLavalink(env = process.env) {
   const host = env.LAVALINK_HOST;
   const port = Number(env.LAVALINK_PORT || 2333);
   const password = env.LAVALINK_PASSWORD;
-  if (!host || !/^[a-zA-Z0-9.-]+$/.test(host) || !Number.isInteger(port) || port < 1 || port > 65535 || !password) {
+  const invalid = [];
+  if (!host || !/^[a-zA-Z0-9.-]+$/.test(host)) invalid.push("LAVALINK_HOST");
+  if (!env.LAVALINK_PORT || !Number.isInteger(port) || port < 1 || port > 65535) invalid.push("LAVALINK_PORT");
+  if (!password || !password.trim()) invalid.push("LAVALINK_PASSWORD");
+  if (!["true", "false"].includes(env.LAVALINK_SECURE)) invalid.push("LAVALINK_SECURE");
+  if (invalid.length) {
+    console.warn("Sara Lavalink missing or invalid variables:", invalid.join(", "));
     throw new Error("Invalid Lavalink configuration");
   }
   const scheme = env.LAVALINK_SECURE === "true" ? "https" : "http";
