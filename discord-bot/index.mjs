@@ -224,4 +224,12 @@ client.on(Events.MessageCreate, async (message) => {
   }
 });
 
+// Optional music service health check; never blocks login or AI voice.
+if (process.env.MUSIC_ENABLED === "true") {
+  void import("./lavalink.mjs")
+    .then(({ probeLavalink }) => probeLavalink())
+    .then(status => console.log("Sara Lavalink connection ready:", status.version))
+    .catch(() => console.warn("Sara Lavalink unavailable; AI remains enabled."));
+}
+
 await client.login(DISCORD_TOKEN);
