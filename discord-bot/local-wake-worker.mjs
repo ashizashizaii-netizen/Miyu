@@ -28,7 +28,7 @@ try {
         let stream = streams.get(streamId);
         if (!stream) {
           if (streams.size >= 6) throw new Error("Wake stream limit");
-          stream = createKeywordStream(spotter, { amplify: true });
+          stream = createKeywordStream(spotter, { amplify: true, leadIn: true });
           streams.set(streamId, stream);
         }
         const detected = (pcm?.length && stream.write(pcm)) || (type === "stream-finish" && stream.finish());
