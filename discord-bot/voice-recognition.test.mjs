@@ -4,19 +4,19 @@ import {parseAddressDecision, buildAddressPrompt, followupAllowed, nextQuestionW
 
 test("ordinary conversation and invented wake decisions do not trigger a reply",()=>{
   assert.deepEqual(parseAddressDecision("NO_WAKE"), {kind:"ignore"});
-  assert.equal(parseAddressDecision("WAKE: MIYU\nHEARD: ആശി എന്തൊക്കെയുണ്ട് വിശേഷം?\nREPLY: ഹലോ"),undefined);
-  assert.equal(parseAddressDecision("WAKE: MIYU\nREPLY: ഹലോ"),undefined);
-  assert.equal(parseAddressDecision("FOLLOWUP: MIYU\nHEARD: സമയം എത്രയായി?\nREPLY: അറിയില്ല"),undefined);
+  assert.equal(parseAddressDecision("WAKE: SARA\nHEARD: ആശി എന്തൊക്കെയുണ്ട് വിശേഷം?\nREPLY: ഹലോ"),undefined);
+  assert.equal(parseAddressDecision("WAKE: SARA\nREPLY: ഹലോ"),undefined);
+  assert.equal(parseAddressDecision("FOLLOWUP: SARA\nHEARD: സമയം എത്രയായി?\nREPLY: അറിയില്ല"),undefined);
 });
 test("a bare name or greeting never produces a repetitive reply",()=>{
-  assert.deepEqual(parseAddressDecision("WAIT: MIYU\nHEARD: മിയു"),{kind:"wait"});
-  assert.deepEqual(parseAddressDecision("WAKE: MIYU\nHEARD: ഹലോ മിയു!\nREPLY: ആശി എന്തൊക്കെയുണ്ട് വിശേഷം?"),{kind:"wait"});
-  assert.deepEqual(parseAddressDecision("WAKE: MIYU\nHEARD: മീയൂ, മിയു\nREPLY: പറഞ്ഞോളൂ"),{kind:"wait"});
+  assert.deepEqual(parseAddressDecision("WAIT: SARA\nHEARD: സാറ"),{kind:"wait"});
+  assert.deepEqual(parseAddressDecision("WAKE: SARA\nHEARD: ഹലോ സാറ!\nREPLY: ആശി എന്തൊക്കെയുണ്ട് വിശേഷം?"),{kind:"wait"});
+  assert.deepEqual(parseAddressDecision("WAKE: SARA\nHEARD: സാറാ, സാറ\nREPLY: പറഞ്ഞോളൂ"),{kind:"wait"});
 });
 test("explicit Malayalam and English wake-word questions and grounded replies pass",()=>{
-  assert.deepEqual(parseAddressDecision("WAKE: MIYU\nHEARD: മിയു, കേരളത്തിന്റെ തലസ്ഥാനം ഏതാണ്?\nREPLY: തിരുവനന്തപുരം."),{kind:"answer",reply:"തിരുവനന്തപുരം.",transcript:"മിയു, കേരളത്തിന്റെ തലസ്ഥാനം ഏതാണ്?"});
-  assert.deepEqual(parseAddressDecision("WAKE: MIYU\nHEARD: Hey Miyu, what is 2 plus 2?\nREPLY: 4."),{kind:"answer",reply:"4.",transcript:"Hey Miyu, what is 2 plus 2?"});
-  assert.deepEqual(parseAddressDecision("WAKE: MIYU\nHEARD: മിയു, എങ്ങനെയുണ്ട്?",{wantReply:false}),{kind:"answer",transcript:"മിയു, എങ്ങനെയുണ്ട്?"});
+  assert.deepEqual(parseAddressDecision("WAKE: SARA\nHEARD: സാറ, കേരളത്തിന്റെ തലസ്ഥാനം ഏതാണ്?\nREPLY: തിരുവനന്തപുരം."),{kind:"answer",reply:"തിരുവനന്തപുരം.",transcript:"സാറ, കേരളത്തിന്റെ തലസ്ഥാനം ഏതാണ്?"});
+  assert.deepEqual(parseAddressDecision("WAKE: SARA\nHEARD: Hey Sara, what is 2 plus 2?\nREPLY: 4."),{kind:"answer",reply:"4.",transcript:"Hey Sara, what is 2 plus 2?"});
+  assert.deepEqual(parseAddressDecision("WAKE: SARA\nHEARD: സാറ, എങ്ങനെയുണ്ട്?",{wantReply:false}),{kind:"answer",transcript:"സാറ, എങ്ങനെയുണ്ട്?"});
 });
 test("the next question window is bounded and cannot open without a recognized name",()=>{
   const window = nextQuestionWindow({finishedAt:1000});
@@ -24,7 +24,7 @@ test("the next question window is bounded and cannot open without a recognized n
   assert.equal(followupAllowed(window,{startedAt:1000+QUESTION_WINDOW_MS+1}),false);
   assert.equal(followupAllowed(window,{startedAt:999}),false);
   assert.equal(followupAllowed(undefined,{startedAt:1200}),false);
-  const raw="FOLLOWUP: MIYU\nHEARD: കേരളത്തിന്റെ തലസ്ഥാനം ഏതാണ്?\nREPLY: തിരുവനന്തപുരം.";
+  const raw="FOLLOWUP: SARA\nHEARD: കേരളത്തിന്റെ തലസ്ഥാനം ഏതാണ്?\nREPLY: തിരുവനന്തപുരം.";
   assert.deepEqual(parseAddressDecision(raw,{allowFollowup:true}),{kind:"answer",reply:"തിരുവനന്തപുരം.",transcript:"കേരളത്തിന്റെ തലസ്ഥാനം ഏതാണ്?"});
   assert.equal(parseAddressDecision(raw,{allowFollowup:false}),undefined);
 });
@@ -37,7 +37,7 @@ test("recognition runs in order for one speaker while other speakers can still b
 });
 test("prompt explicitly requires the actual heard question and an invocation",()=>{
   const prompt=buildAddressPrompt({displayName:"Ashi",wantReply:true});
-  assert.match(prompt,/Without a clear call to Miyu/);
+  assert.match(prompt,/Without a clear call to Sara/);
   assert.match(prompt,/Do not guess missing words/);
   assert.match(prompt,/No generic greetings/);
   assert.ok(FALLBACK_SILENCE_MS>700);
@@ -55,27 +55,27 @@ test("the same speaker has the configured time after the acknowledgement ends, w
 });
 
 test("Live recognizes spaced wake variants and vocatives and preserves the question", () => {
-  assert.deepEqual(parseAddressDecision("WAIT: MIYU\nHEARD: മീ യു"),{kind:"wait"});
-  assert.deepEqual(parseAddressDecision("WAKE: MIYU\nHEARD: മിയുവേ, എവിടെയാണ്? ",{wantReply:false}),{kind:"answer",transcript:"മിയുവേ, എവിടെയാണ്?"});
-  assert.deepEqual(parseAddressDecision("WAIT: MIYU\nHEARD: Miyu, what time is it?",{wantReply:false}),{kind:"answer",transcript:"Miyu, what time is it?"});
-  assert.deepEqual(parseAddressDecision("```text\nWAKE: MIYU\nHEARD: Mi Yu,\nwhat is your name?\n```",{wantReply:false}),{kind:"answer",transcript:"Mi Yu, what is your name?"});
-  assert.equal(parseAddressDecision("WAKE: MIYU\nHEARD: What time is it?",{wantReply:false}),undefined);
-  assert.equal(parseAddressDecision("FOLLOWUP: MIYU\nHEARD: What time is it?",{wantReply:false}),undefined);
+  assert.deepEqual(parseAddressDecision("WAIT: SARA\nHEARD: സാ റ"),{kind:"wait"});
+  assert.deepEqual(parseAddressDecision("WAKE: SARA\nHEARD: സാറേ, എവിടെയാണ്? ",{wantReply:false}),{kind:"answer",transcript:"സാറേ, എവിടെയാണ്?"});
+  assert.deepEqual(parseAddressDecision("WAIT: SARA\nHEARD: Sara, what time is it?",{wantReply:false}),{kind:"answer",transcript:"Sara, what time is it?"});
+  assert.deepEqual(parseAddressDecision("```text\nWAKE: SARA\nHEARD: Sa Ra,\nwhat is your name?\n```",{wantReply:false}),{kind:"answer",transcript:"Sa Ra, what is your name?"});
+  assert.equal(parseAddressDecision("WAKE: SARA\nHEARD: What time is it?",{wantReply:false}),undefined);
+  assert.equal(parseAddressDecision("FOLLOWUP: SARA\nHEARD: What time is it?",{wantReply:false}),undefined);
 });
 
-test("Miyo / Meeyo and Malayalam variants wake Miyu but surrounding conversation does not", () => {
-  for (const alias of ["Miyo","Meeyo","Mio","Mee Yo","Mi Yo","മീയോ","മിയോ","മീയൊ","മിയൊ","മീ യോ","മി യോ","മിയോവേ"]) {
-    assert.deepEqual(parseAddressDecision("WAIT: MIYU\nHEARD: " + alias), {kind:"wait"});
+test("Sara and Malayalam variants wake Sara but surrounding conversation does not", () => {
+  for (const alias of ["Sara","Saara","Sarah","Sera","സാറ","സാര","സാറാ","സാരാ","സെറ","സാറേ"]) {
+    assert.deepEqual(parseAddressDecision("WAIT: SARA\nHEARD: " + alias), {kind:"wait"});
     const question = alias + ", സുഖമാണോ?";
-    assert.deepEqual(parseAddressDecision("WAKE: MIYU\nHEARD: " + question,{wantReply:false}),{kind:"answer",transcript:question});
+    assert.deepEqual(parseAddressDecision("WAKE: SARA\nHEARD: " + question,{wantReply:false}),{kind:"answer",transcript:question});
   }
   assert.deepEqual(parseAddressDecision("NO_WAKE"),{kind:"ignore"});
-  assert.equal(parseAddressDecision("WAKE: MIYU\nHEARD: ഞാൻ ഇപ്പോൾ കളിക്കുകയാണ്"),undefined);
-  assert.match(buildAddressPrompt(),/മീയോ/);
+  assert.equal(parseAddressDecision("WAKE: SARA\nHEARD: ഞാൻ ഇപ്പോൾ കളിക്കുകയാണ്"),undefined);
+  assert.match(buildAddressPrompt(),/സാറ/);
 });
 test("missing fallback answer does not discard a positively verified request", () => {
-  assert.deepEqual(parseAddressDecision("WAKE: MIYU\nHEARD: മീയോ, സുഖമാണോ?"),{kind:"answer",transcript:"മീയോ, സുഖമാണോ?"});
-  assert.equal(parseAddressDecision("FOLLOWUP: MIYU\nHEARD: സുഖമാണോ?"),undefined);
+  assert.deepEqual(parseAddressDecision("WAKE: SARA\nHEARD: സാറ, സുഖമാണോ?"),{kind:"answer",transcript:"സാറ, സുഖമാണോ?"});
+  assert.equal(parseAddressDecision("FOLLOWUP: SARA\nHEARD: സുഖമാണോ?"),undefined);
 });
 
 test("only unsent older captures from the same speaker are superseded", async()=>{
