@@ -18,7 +18,8 @@ export function localSpotterConfig(directory, keywordsFile = KEYWORDS_FILE) {
     featConfig: { sampleRate: 16000, featureDim: 80 },
     modelConfig: { transducer: { encoder: model("encoder"), decoder: model("decoder"), joiner: model("joiner") },
       tokens: join(directory, "tokens.txt"), numThreads: 1, provider: "cpu", debug: false },
-    keywordsFile, maxActivePaths: 24, numTrailingBlanks: 0, keywordsScore: 2.5, keywordsThreshold: 0.07,
+    keywordsFile, maxActivePaths: 24, numTrailingBlanks: 0, keywordsScore: keywordsFile === KEYWORDS_FILE ? 2 : 2.5,
+    keywordsThreshold: keywordsFile === KEYWORDS_FILE ? 0.02 : 0.07,
   };
 }
 
