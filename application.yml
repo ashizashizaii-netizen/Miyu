@@ -1,0 +1,18 @@
+server:
+  port: ${SERVER_PORT:2333}
+  address: 0.0.0.0
+lavalink:
+  server:
+    password: ${LAVALINK_PASSWORD}
+    sources:
+      youtube: false
+      soundcloud: true
+      bandcamp: true
+      twitch: false
+      vimeo: false
+      http: false
+      local: false
+logging:
+  level:
+    root: INFO
+    lavalink: INFO
