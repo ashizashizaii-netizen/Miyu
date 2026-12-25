@@ -143,6 +143,17 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
   const tracing = process.env.MIYU_VOICE_TRACE !== "0";
   // Strictly metadata only: never log raw audio, transcript, name, user ID or key.
   const trace = (event, id, details = "") => { if (tracing) console.log("Sara voice trace", id ? "#" + id : "-", event, details); };
+
+  function pauseMusicForWakeOnce(state, turn) {
+    if (turn.musicPauseRequested) return;
+    turn.musicPauseRequested = true;
+    void pauseMusicForWake(state.voiceChannel.guild.id).then(result => {
+      if (result.paused) trace("music-paused-by-wake", turn.id, "Lavalink player paused");
+      else if (!["disabled", "no_player", "no_session", "already_paused"].includes(result.reason)) {
+        trace("music-pause-unavailable", turn.id, result.reason || "unknown");
+      }
+    }).catch(() => trace("music-pause-failed", turn.id, "Lavalink control request failed"));
+  }
   // Monotonic, console-only timings. No Discord logging or changes to voice decisions.
   // lastVoiceAt is the last received energy-positive frame, not the listener's actual audio clock.
   const timingMs = (from, to) => Number.isFinite(from) && Number.isFinite(to)
@@ -820,6 +831,9 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         trace("recognition-skipped", turn.id, "local wake not detected; cloud request avoided");
         return;
       }
+      // In local mode, pause immediately after the on-device keyword match,
+      // before the optional cloud verification/transcription request.
+      if (wakeMode === "local" && localMatch) pauseMusicForWakeOnce(state, turn);
       if (wakeMode === "local" && allowFollowup) { turn.localWake?.cancel(); trace("local-wake", turn.id, "same-speaker followup; local check bypassed"); }
       recognitionStarted = Date.now();
       if (turn.timing) turn.timing.recognitionStartAt = performance.now();
@@ -862,14 +876,9 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       if (turn.startedAt < lastWake) return;
       state.lastWakeAt.set(turn.userId, turn.startedAt);
       turn.wakeConfirmed = true;
-      // Pause the separate Lavalink music player only after Sara confirms this speaker's wake word.
-      // This never touches Sara's existing @discordjs/voice connection or AI audio player.
-      void pauseMusicForWake(state.voiceChannel.guild.id).then(result => {
-        if (result.paused) trace("music-paused-by-wake", turn.id, "Lavalink player paused");
-        else if (!["disabled", "no_player", "no_session"].includes(result.reason)) {
-          trace("music-pause-unavailable", turn.id, result.reason || "unknown");
-        }
-      }).catch(() => trace("music-pause-failed", turn.id, "Lavalink control request failed"));
+      // Legacy cloud wake mode has no local detector; pause after cloud confirmation.
+      // Local mode already requested the pause above, so this is idempotent.
+      pauseMusicForWakeOnce(state, turn);
       console.log("Sara wake confirmed:", decision.kind === "wait" ? "name only" : "question", state.mode);
       // Discard a redundant queued acknowledgement if the same speaker has
       // already called again or completed their question.
