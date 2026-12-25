@@ -1,6 +1,7 @@
 name: Sara Music Bot checks
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - feature/sara-music-integration
