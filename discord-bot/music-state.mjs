@@ -71,7 +71,7 @@ export class MusicStateManager {
 
   pauseByUser(guildId) {
     const state = this.get(guildId);
-    if (!state.current || state.status !== "MUSIC_PLAYING") return false;
+    if (!state.current || state.status === "IDLE") return false;
     state.manuallyPaused = true;
     state.aiPauseToken = null;
     state.status = "MUSIC_PAUSED";
