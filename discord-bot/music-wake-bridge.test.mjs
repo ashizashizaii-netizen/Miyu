@@ -29,7 +29,7 @@ test("does not pause an empty or already paused player", async () => {
   const already = await pauseMusicForWake(guildId, { env: baseEnv, fetchImpl: async () => ({ status: 200, ok: true, json: async () => ({ track: { encoded: "x" }, paused: true }) }) });
   assert.equal(already.reason, "already_paused"); setMusicLavalinkSessionId(null);
 });
-test("pauses only an existing Lavalink track", async () => {
+test("pauses only an existing Lavalink track over TLS", async () => {
   setMusicLavalinkSessionId("session-3"); const calls = [];
   const result = await pauseMusicForWake(guildId, { env: baseEnv, fetchImpl: async (url, init) => {
     calls.push({ url, init });
@@ -38,4 +38,23 @@ test("pauses only an existing Lavalink track", async () => {
   assert.equal(result.paused, true); assert.equal(calls.length, 2); assert.equal(calls[1].init.method, "PATCH");
   assert.deepEqual(JSON.parse(calls[1].init.body), { paused: true });
   assert.equal(calls[0].init.headers.Authorization, "test-password"); setMusicLavalinkSessionId(null);
+});
+test("uses the authenticated Music Bot pause API over HTTPS", async () => {
+  const env = { MUSIC_ENABLED: "true", MUSIC_BOT_PAUSE_URL: "https://music.example.test/internal/pause", PAUSE_API_TOKEN: "x".repeat(40) };
+  let sent;
+  const result = await pauseMusicForWake(guildId, { env, fetchImpl: async (url, init) => {
+    sent = { url, init };
+    return { ok: true, status: 200, json: async () => ({ paused: true, reason: "wake_paused" }) };
+  } });
+  assert.equal(result.paused, true);
+  assert.equal(sent.url, env.MUSIC_BOT_PAUSE_URL);
+  assert.equal(sent.init.method, "POST");
+  assert.equal(sent.init.headers.Authorization, "Bearer " + env.PAUSE_API_TOKEN);
+  assert.deepEqual(JSON.parse(sent.init.body), { guildId });
+});
+test("refuses an insecure or credential-less Music Bot pause endpoint", async () => {
+  const insecure = await pauseMusicForWake(guildId, { env: { MUSIC_ENABLED: "true", MUSIC_BOT_PAUSE_URL: "http://music.example.test/internal/pause", PAUSE_API_TOKEN: "x".repeat(40) }, fetchImpl: async () => { throw new Error("must not call"); } });
+  assert.equal(insecure.reason, "invalid_pause_endpoint");
+  const missing = await pauseMusicForWake(guildId, { env: { MUSIC_ENABLED: "true", MUSIC_BOT_PAUSE_URL: "https://music.example.test/internal/pause" }, fetchImpl: async () => { throw new Error("must not call"); } });
+  assert.equal(missing.reason, "missing_pause_api_token");
 });

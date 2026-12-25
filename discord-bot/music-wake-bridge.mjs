@@ -1,9 +1,7 @@
-// Wake-word to Lavalink pause bridge. It controls only the separate music player;
-// it never touches Sara's existing @discordjs/voice connection or AI audio player.
+// Wake-word bridge controls the separate Music Bot only; it never touches Sara's AI audio player.
 let activeSessionId = null;
 let warnedInsecure = false;
 let warnedMissingSession = false;
-
 const SNOWFLAKE = /^\d{17,20}$/;
 const SAFE_HOST = /^[a-zA-Z0-9.-]+$/;
 
@@ -13,6 +11,36 @@ export function setMusicLavalinkSessionId(sessionId) {
     throw new TypeError("Invalid Lavalink session identifier.");
   }
   activeSessionId = sessionId;
+}
+
+async function request(fetchImpl, url, init) {
+  return fetchImpl(url, { ...init, redirect: "error", signal: AbortSignal.timeout(1500) });
+}
+
+async function pauseViaMusicBot(guildId, env, fetchImpl) {
+  let endpoint;
+  try {
+    endpoint = new URL(env.MUSIC_BOT_PAUSE_URL);
+    if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password || endpoint.hash) {
+      return { paused: false, reason: "invalid_pause_endpoint" };
+    }
+  } catch { return { paused: false, reason: "invalid_pause_endpoint" }; }
+  if (!env.PAUSE_API_TOKEN || env.PAUSE_API_TOKEN.length < 32) {
+    return { paused: false, reason: "missing_pause_api_token" };
+  }
+  if (typeof fetchImpl !== "function") return { paused: false, reason: "fetch_unavailable" };
+  try {
+    const response = await request(fetchImpl, endpoint.toString(), {
+      method: "POST",
+      headers: { Authorization: "Bearer " + env.PAUSE_API_TOKEN, "Content-Type": "application/json" },
+      body: JSON.stringify({ guildId })
+    });
+    if (!response.ok) return { paused: false, reason: "music_bot_http_" + response.status };
+    const result = await response.json().catch(() => ({}));
+    return { paused: result.paused === true, reason: typeof result.reason === "string" ? result.reason : "music_bot_response" };
+  } catch {
+    return { paused: false, reason: "music_bot_unavailable" };
+  }
 }
 
 function readConfig(env) {
@@ -26,19 +54,17 @@ function readConfig(env) {
       !sessionId || !/^[a-zA-Z0-9._-]{1,200}$/.test(sessionId)) {
     return { invalid: true, reason: sessionId ? "invalid_config" : "no_session" };
   }
-  // Never send the Lavalink password over clear-text HTTP.
   if (!secure) return { invalid: true, reason: "insecure_transport" };
-  return { baseUrl: `https://${host}:${port}`, password, sessionId };
-}
-
-async function request(fetchImpl, url, init) {
-  return fetchImpl(url, { ...init, redirect: "error", signal: AbortSignal.timeout(1500) });
+  return { baseUrl: "https://" + host + ":" + port, password, sessionId };
 }
 
 export async function pauseMusicForWake(guildId, { env = process.env, fetchImpl = globalThis.fetch } = {}) {
   if (typeof guildId !== "string" || !SNOWFLAKE.test(guildId)) throw new TypeError("A valid Discord guild ID is required.");
+  if (env.MUSIC_ENABLED !== "true") return { paused: false, reason: "disabled" };
+  // Preferred cross-deployment route: Sara authenticates to the Music Bot, never directly to Lavalink.
+  if (env.MUSIC_BOT_PAUSE_URL) return pauseViaMusicBot(guildId, env, fetchImpl);
+
   const config = readConfig(env);
-  if (config.disabled) return { paused: false, reason: "disabled" };
   if (config.invalid) {
     if (config.reason === "no_session" && !warnedMissingSession) {
       warnedMissingSession = true;
@@ -50,20 +76,22 @@ export async function pauseMusicForWake(guildId, { env = process.env, fetchImpl 
     }
     return { paused: false, reason: config.reason };
   }
+  if (config.disabled) return { paused: false, reason: "disabled" };
   if (typeof fetchImpl !== "function") return { paused: false, reason: "fetch_unavailable" };
   const playerUrl = config.baseUrl + "/v4/sessions/" + encodeURIComponent(config.sessionId) + "/players/" + guildId;
   const headers = { Authorization: config.password };
-  const current = await request(fetchImpl, playerUrl, { method: "GET", headers });
-  if (current.status === 404) return { paused: false, reason: "no_player" };
-  if (!current.ok) return { paused: false, reason: "player_lookup_http_" + current.status };
-  let player;
-  try { player = await current.json(); } catch { return { paused: false, reason: "invalid_player_response" }; }
-  if (!player?.track) return { paused: false, reason: "no_player" };
-  if (player.paused === true) return { paused: false, reason: "already_paused" };
-  const paused = await request(fetchImpl, playerUrl, {
-    method: "PATCH", headers: { ...headers, "Content-Type": "application/json" },
-    body: JSON.stringify({ paused: true }),
-  });
-  if (!paused.ok) return { paused: false, reason: "pause_http_" + paused.status };
-  return { paused: true, reason: "paused" };
+  try {
+    const current = await request(fetchImpl, playerUrl, { method: "GET", headers });
+    if (current.status === 404) return { paused: false, reason: "no_player" };
+    if (!current.ok) return { paused: false, reason: "player_lookup_http_" + current.status };
+    const player = await current.json().catch(() => null);
+    if (!player?.track) return { paused: false, reason: "no_player" };
+    if (player.paused === true) return { paused: false, reason: "already_paused" };
+    const paused = await request(fetchImpl, playerUrl, {
+      method: "PATCH", headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ paused: true })
+    });
+    if (!paused.ok) return { paused: false, reason: "pause_http_" + paused.status };
+    return { paused: true, reason: "paused" };
+  } catch { return { paused: false, reason: "lavalink_unavailable" }; }
 }

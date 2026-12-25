@@ -1,0 +1,36 @@
+name: Sara Music Bot checks
+
+on:
+  push:
+    branches:
+      - feature/sara-music-integration
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  music-bot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install Music Bot dependencies
+        working-directory: music-bot
+        run: npm install --no-audit --no-fund
+      - name: Test Music Bot
+        working-directory: music-bot
+        run: npm test
+      - name: Syntax check
+        working-directory: music-bot
+        run: |
+          node --check index.mjs
+          node --check music-manager.mjs
+          node --check pause-api.mjs
+      - name: Install existing Sara dependencies
+        working-directory: discord-bot
+        run: npm install --no-audit --no-fund --omit=optional
+      - name: Run existing Sara regression suite
+        working-directory: discord-bot
+        run: npm test

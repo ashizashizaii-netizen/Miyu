@@ -1,0 +1,9 @@
+{
+  "name": "sara-music-bot",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24.0.0" },
+  "scripts": { "start": "node index.mjs", "test": "node --test *.test.mjs" },
+  "dependencies": { "discord.js": "14.19.3", "dotenv": "16.6.1", "shoukaku": "4.3.0" }
+}
