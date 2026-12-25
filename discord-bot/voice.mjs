@@ -22,6 +22,7 @@ import { createLocalWake, shouldSendWakeAudio, wakeEngine } from "./local-wake.m
 import { parseAddressDecision, buildAddressPrompt, followupAllowed, nextQuestionWindow, extendQuestionWindow, chooseWakeChecks, FALLBACK_SILENCE_MS, staleVoiceTurn, replacePendingWakeChecks, unnecessaryLocalNegative, MAX_PENDING_REPLY_AGE_MS } from "./voice-recognition.mjs";
 import { openLiveAttempt, isIdleLiveClose } from "./voice-live-session.mjs";
 import { createCueCache, generateLiveCue, shouldPlayCue, CUE_DELAY_MS } from "./voice-cue.mjs";
+import { pauseMusicForWake } from "./music-wake-bridge.mjs";
 export { isLiveQuotaError } from "./gemini-voice-router.mjs";
 
 const VOICES = ["Kore", "Aoede", "Leda", "Zephyr", "Despina", "Callirrhoe", "Laomedeia"];
@@ -861,6 +862,14 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       if (turn.startedAt < lastWake) return;
       state.lastWakeAt.set(turn.userId, turn.startedAt);
       turn.wakeConfirmed = true;
+      // Pause the separate Lavalink music player only after Sara confirms this speaker's wake word.
+      // This never touches Sara's existing @discordjs/voice connection or AI audio player.
+      void pauseMusicForWake(state.voiceChannel.guild.id).then(result => {
+        if (result.paused) trace("music-paused-by-wake", turn.id, "Lavalink player paused");
+        else if (!["disabled", "no_player", "no_session"].includes(result.reason)) {
+          trace("music-pause-unavailable", turn.id, result.reason || "unknown");
+        }
+      }).catch(() => trace("music-pause-failed", turn.id, "Lavalink control request failed"));
       console.log("Sara wake confirmed:", decision.kind === "wait" ? "name only" : "question", state.mode);
       // Discard a redundant queued acknowledgement if the same speaker has
       // already called again or completed their question.
