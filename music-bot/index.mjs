@@ -75,15 +75,20 @@ client.on(Events.InteractionCreate, async interaction => {
   try {
     const guild = interaction.guild;
     const name = interaction.commandName;
+    const member = await guild.members.fetch(interaction.user.id);
+    const snapshot = manager.snapshot(guild.id);
     if (name === "play") {
-      const member = await guild.members.fetch(interaction.user.id);
       const channel = member.voice.channel;
       if (!channel || !channel.isVoiceBased() || channel.isStage()) throw new Error("Join a normal voice channel first.");
+      if (snapshot?.channelId && snapshot.channelId !== channel.id) throw new Error("Sara Music Bot is already active in another voice channel.");
       const result = await manager.play(guild, channel, interaction.options.getString("query", true), interaction.user.id);
       await interaction.editReply(result.queued
         ? "Added " + result.queued + " track(s) to the queue. Queue length: " + result.queueLength + "."
         : "Now playing: **" + (result.current?.info?.title ?? "Unknown track") + "**");
       return;
+    }
+    if (snapshot?.channelId && member.voice.channelId !== snapshot.channelId) {
+      throw new Error("Join the same voice channel as Sara Music Bot to control playback.");
     }
     if (name === "pause") {
       const result = await manager.pause(guild.id);
@@ -103,7 +108,6 @@ client.on(Events.InteractionCreate, async interaction => {
       return;
     }
     if (name === "queue") {
-      const snapshot = manager.snapshot(guild.id);
       if (!snapshot) { await interaction.editReply("The queue is empty."); return; }
       const lines = snapshot.queue.slice(0, 15).map((track, i) => (i + 1) + ". " + (track.title ?? "Unknown track"));
       await interaction.editReply("**Queue**\n" + (snapshot.current ? "Now: " + snapshot.current.title + "\n" : "") +
@@ -118,7 +122,6 @@ client.on(Events.InteractionCreate, async interaction => {
       return;
     }
     if (name === "nowplaying") {
-      const snapshot = manager.snapshot(guild.id);
       if (!snapshot?.current) { await interaction.editReply("Nothing is playing."); return; }
       await interaction.editReply("**" + snapshot.current.title + "**\n" +
         formatDuration(snapshot.position) + " / " + formatDuration(snapshot.current.length) +
