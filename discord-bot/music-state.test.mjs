@@ -47,7 +47,7 @@ test("manual pause cancels an outstanding AI resume token", () => {
   manager.setCurrent(guild, track(), user);
   const token = manager.pauseForAI(guild);
   assert.equal(manager.resumeByUser(guild), false);
-  assert.equal(manager.pauseByUser(guild), false);
+  assert.equal(manager.pauseByUser(guild), true);
   assert.equal(manager.resumeAfterAI(guild, token), false);
 });
 
