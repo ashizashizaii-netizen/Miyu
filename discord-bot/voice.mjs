@@ -88,9 +88,9 @@ export function parseVoiceMoveRequest(input) {
     const destination = String(selfMatch[1]).replace(/(?:-?യിലേക്ക്|-?ലേക്ക്|ilekku|to)$/iu, "").trim();
     return destination && destination.length <= 100 ? { self: true, destination } : undefined;
   }
-  const from = "(?:from|il\\\\s*ninnu|ൽ\\\\s*നിന്ന്|യിൽ\\\\s*നിന്ന്)";
-  let match = text.match(new RegExp("^" + action + "\\\\s+(.+?)\\\\s+" + from + "\\\\s+(.+?)\\\\s+" + to + "\\\\s+(.+?)$", "iu"));
-  if (!match) match = text.match(new RegExp("^(.+?)\\\\s+" + from + "\\\\s+(.+?)\\\\s+" + to + "\\\\s+(.+?)\\\\s+" + action + "$", "iu"));
+  const from = "(?:from|il\\s*ninnu|ൽ\\s*നിന്ന്|യിൽ\\s*നിന്ന്)";
+  let match = text.match(new RegExp("^" + action + "\\s+(.+?)\\s+" + from + "\\s+(.+?)\\s+" + to + "\\s+(.+?)$", "iu"));
+  if (!match) match = text.match(new RegExp("^(.+?)\\s+" + from + "\\s+(.+?)\\s+" + to + "\\s+(.+?)\\s+" + action + "$", "iu"));
   if (!match) return undefined;
   const [, member, source, destination] = match;
   const clean = value => String(value).replace(/(?:-?യിൽ\\s*നിന്ന്|-?യിലേക്ക്|il\\s*ninnu|ilekku)$/iu, "").trim();
@@ -100,9 +100,9 @@ export function parseVoiceMoveRequest(input) {
 
 function isVoiceMoveRequest(input) {
   const text = String(input ?? "");
-  return /\\b(?:move|shift|bring)\\b|maatt(?:u|oo)?|മാറ്റൂ?|മാറ്റി\\s*തരൂ|മാറ്റിക്കൊടുക്കൂ|കൊണ്ടുപോ/iu.test(text) &&
-    (/\\b(?:from|to|vc|voice channel)\\b|ൽ\\s*നിന്ന്|യിൽ\\s*നിന്ന്|ലേക്ക്|യിലേക്ക്|ilekku|il\\s*ninnu/iu.test(text) ||
-     /(?:എന്നെ|\\bme\\b|\\bmyself\\b)/iu.test(text));
+  return /\b(?:move|shift|bring)\b|maatt(?:u|oo)?|മാറ്റൂ?|മാറ്റി\s*തരൂ|മാറ്റിക്കൊടുക്കൂ|കൊണ്ടുപോ/iu.test(text) &&
+    (/\b(?:from|to|vc|voice channel)\b|ൽ\s*നിന്ന്|യിൽ\s*നിന്ന്|ലേക്ക്|യിലേക്ക്|ilekku|il\s*ninnu/iu.test(text) ||
+     /(?:എന്നെ|\bme\b|\bmyself\b)/iu.test(text));
 }
 
 async function executeVoiceMove(guild, actorId, request, client) {
