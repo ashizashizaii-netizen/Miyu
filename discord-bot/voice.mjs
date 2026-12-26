@@ -64,6 +64,78 @@ export function parseWakeDecision(raw) {
   return { word, reply: reply.startsWith("REPLY:") ? reply.slice(6).trim() : "" };
 }
 
+// Parse explicit voice-member move requests; names are resolved against the live guild, never hard-coded.
+function normalizeVoiceTarget(value) {
+  return String(value ?? "").normalize("NFKC").toLowerCase()
+    .replace(/[“”"'’‘]/g, "").replace(/[-_]+/g, " ")
+    .replace(/(?:-?യിൽ\s*നിന്ന്|യിൽ\s*നിന്ന്|il\s*ninnu|from)$/iu, "")
+    .replace(/(?:-?യിലേക്ക്|ilekku|to)$/iu, "")
+    .replace(/(?:-?നെ|-?യെ|-?നേ)$/iu, "")
+    .replace(/\b(?:vc|voice channel)\b/giu, " vc ")
+    .replace(/[^\p{L}\p{N} ]/gu, " ").replace(/\s+/g, " ").trim();
+}
+
+export function parseVoiceMoveRequest(input) {
+  const text = String(input ?? "").normalize("NFKC").trim()
+    .replace(/^sara[,:\s-]*/i, "").replace(/[.!?]+$/g, "").trim();
+  const from = "(?:from|il\\s*ninnu|ൽ\\s*നിന്ന്|യിൽ\\s*നിന്ന്)";
+  const to = "(?:to|ilekku|ലേക്ക്|യിലേക്ക്)";
+  const action = "(?:move|shift|bring|മാറ്റൂ?|മാറ്റി\\s*തരൂ|മാറ്റിക്കൊടുക്കൂ|കൊണ്ടുപോ)";
+  let match = text.match(new RegExp("^" + action + "\\s+(.+?)\\s+" + from + "\\s+(.+?)\\s+" + to + "\\s+(.+?)$", "iu"));
+  if (!match) match = text.match(new RegExp("^(.+?)\\s+" + from + "\\s+(.+?)\\s+" + to + "\\s+(.+?)\\s+" + action + "$", "iu"));
+  if (!match) return undefined;
+  const [ , member, source, destination ] = match;
+  const clean = value => String(value).replace(/(?:-?യിൽ\\s*നിന്ന്|-?യിലേക്ക്|il\\s*ninnu|ilekku)$/iu, "").trim();
+  const result = { member: clean(member), source: clean(source), destination: clean(destination) };
+  return Object.values(result).every(value => value.length > 0 && value.length <= 100) ? result : undefined;
+}
+
+function isVoiceMoveRequest(input) {
+  const text = String(input ?? "");
+  return /\\b(?:move|shift|bring)\\b|മാറ്റൂ?|മാറ്റി\\s*തരൂ|മാറ്റിക്കൊടുക്കൂ|കൊണ്ടുപോ/iu.test(text) &&
+    /\\b(?:from|to|vc|voice channel)\\b|ൽ\\s*നിന്ന്|യിൽ\\s*നിന്ന്|ലേക്ക്|യിലേക്ക്|ilekku|il\\s*ninnu/iu.test(text);
+}
+
+async function executeVoiceMove(guild, actorId, request, client) {
+  const parsed = parseVoiceMoveRequest(request);
+  if (!parsed) return "ആരെയാണ് ഏത് Voice Channel-ൽ നിന്ന് ഏത് Channel-ലേക്ക് മാറ്റേണ്ടതെന്ന് വ്യക്തമായില്ല. ഇങ്ങനെ പറയൂ: Sara, move Rahul from General VC to Gaming VC.";
+  const actor = await guild.members.fetch(actorId);
+  const movePermission = PermissionsBitField.Flags.MoveMembers;
+  if (!actor.permissions.has(movePermission)) return "ഈ അംഗത്തെ Voice Channel-ൽ നിന്ന് മാറ്റാൻ നിങ്ങൾക്ക് Move Members permission ഇല്ല.";
+  const members = await guild.members.fetch();
+  const key = value => normalizeVoiceTarget(value).replace(/\s/g, "");
+  const memberMatches = [...members.values()].filter(member =>
+    [member.displayName, member.user.username, member.user.globalName].filter(Boolean)
+      .some(name => key(name) === key(parsed.member)));
+  if (!memberMatches.length) return parsed.member + " എന്ന പേരിലുള്ള അംഗത്തെ ഈ server-ൽ കണ്ടെത്തിയില്ല.";
+  if (memberMatches.length > 1) return parsed.member + " എന്ന പേരിൽ ഒന്നിലധികം അംഗങ്ങളുണ്ട്. Discord username ഉപയോഗിച്ച് വീണ്ടും വ്യക്തമാക്കൂ.";
+  const target = memberMatches[0];
+  if (!target.voice.channelId) return target.displayName + " ഇപ്പോൾ ഒരു Voice Channel-ലും ഇല്ല.";
+  const channels = await guild.channels.fetch();
+  const voiceChannels = [...channels.values()].filter(channel =>
+    channel && [ChannelType.GuildVoice, ChannelType.GuildStageVoice].includes(channel.type));
+  const channelMatches = name => voiceChannels.filter(channel => key(channel.name) === key(name));
+  const sourceMatches = channelMatches(parsed.source);
+  const destinationMatches = channelMatches(parsed.destination);
+  if (sourceMatches.length !== 1) return sourceMatches.length
+    ? "Source Voice Channel-ന്റെ പേര് വ്യക്തമായില്ല. Channel name കൃത്യമായി പറയൂ."
+    : "Source Voice Channel കണ്ടെത്തിയില്ല: " + parsed.source + ".";
+  if (destinationMatches.length !== 1) return destinationMatches.length
+    ? "Destination Voice Channel-ന്റെ പേര് വ്യക്തമായില്ല. Channel name കൃത്യമായി പറയൂ."
+    : "Destination Voice Channel കണ്ടെത്തിയില്ല: " + parsed.destination + ".";
+  const source = sourceMatches[0], destination = destinationMatches[0];
+  if (target.voice.channelId !== source.id) return target.displayName + " ഇപ്പോൾ " +
+    (target.voice.channel?.name || "മറ്റൊരു Voice Channel") + "-ലാണ്; " + source.name + "-ൽ അല്ല.";
+  if (source.id === destination.id) return "അംഗം ഇതിനകം ആ Voice Channel-ലാണ്.";
+  for (const channel of [source, destination]) {
+    if (!channel.permissionsFor(client.user)?.has(movePermission)) {
+      return "Miyu-യ്ക്ക് " + channel.name + " channel-ൽ Move Members permission ഇല്ല.";
+    }
+  }
+  await target.voice.setChannel(destination, "Voice move requested by " + actor.user.username + " through Sara");
+  return target.displayName + "-നെ " + source.name + "-ൽ നിന്ന് " + destination.name + "-ലേക്ക് മാറ്റി.";
+}
+
 // Require decoded voice energy before interrupting a current reply.
 export function hasVoiceEnergy(pcm) {
   const n = Math.floor(pcm.length / 2);
@@ -970,6 +1042,17 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
   }
 
   async function dispatchVerifiedTurn(state, turn, pcm) {
+    if (isVoiceMoveRequest(turn.transcript)) {
+      turn.checkingStatus = true;
+      try {
+        turn.preparedReply = await executeVoiceMove(state.voiceChannel.guild, turn.userId, turn.transcript, client);
+      } catch (error) {
+        safeLog("Sara voice move failed:", error);
+        turn.preparedReply = "Voice Channel-ലേക്ക് മാറ്റാൻ കഴിഞ്ഞില്ല. Bot permissions പരിശോധിക്കൂ.";
+      } finally { turn.checkingStatus = false; }
+      if (!canReply(state, turn)) return;
+      turn.minecraftReply = true;
+    }
     if (isMinecraftStatusQuestion(turn.transcript) || isDiscordStatusQuestion(turn.transcript)) {
       turn.checkingStatus = true;
       try {
