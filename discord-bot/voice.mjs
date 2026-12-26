@@ -353,7 +353,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         author: { name: "SARA AI" },
         title: "Voice Control",
         description: stopped ? "This session has ended. Use `/join` to reconnect." :
-          "Say **Sara** to talk.\n**Listen** shares mic audio and display name with external AI for wake checks and enables a 7-day private text audit of direct calls. **Mute** stops both.\nRead **Privacy** before opting in.",
+          "Say **Sara** to talk hands-free after opting in. Each member runs `/listen` once per session to share their own mic audio for wake checks. `/mute` stops listening. Read **Privacy** before opting in.",
         color: stopped ? 0x656575 : 0x8b5cf6,
         ...(avatar ? { thumbnail: { url: avatar } } : {}),
         fields: [
@@ -362,7 +362,6 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         ],
       }],
       components: [{ type: 1, components: [
-        button("listen", "Listen", 1, "🎙️"),
         button("mute", "Mute", 2, "🔇"),
         button("leave", "Leave", 4, "📴"),
       ] }, { type: 1, components: [
@@ -1388,7 +1387,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       state.connection.receiver.speaking.on("start", userId => capture(state, userId));
       resetIdle(state);
       state.sessionTimer = setTimeout(() => end(state, "8 minute session limit reached. Use /join for a new session."), SESSION_MS);
-      await respond("Sara is ready. സാറ എന്ന് വിളിച്ചിട്ട് ചോദിക്കൂ. മറ്റുള്ളവർ Listen ബട്ടൺ അല്ലെങ്കിൽ /listen ഉപയോഗിക്കുക.");
+      await respond("Sara is ready. നിങ്ങൾക്ക് സാറ എന്ന് വിളിച്ച് സംസാരിക്കാം. മറ്റുള്ളവർ ഓരോരുത്തരും /listen ഒരിക്കൽ ഉപയോഗിച്ച് opt in ചെയ്താൽ button അമർത്താതെ സാറ എന്ന് വിളിച്ച് സംസാരിക്കാം.");
       void showPanel(state, state.voiceChannel);
       console.log("Sara voice ready");
       void logger.info("Voice connected", state.mode === "live" ? "Gemini Live mode." : "Text/TTS fallback mode.");
