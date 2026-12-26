@@ -92,8 +92,8 @@ export function parseVoiceMoveRequest(input) {
 
 function isVoiceMoveRequest(input) {
   const text = String(input ?? "");
-  return /\\b(?:move|shift|bring)\\b|മാറ്റൂ?|മാറ്റി\\s*തരൂ|മാറ്റിക്കൊടുക്കൂ|കൊണ്ടുപോ/iu.test(text) &&
-    /\\b(?:from|to|vc|voice channel)\\b|ൽ\\s*നിന്ന്|യിൽ\\s*നിന്ന്|ലേക്ക്|യിലേക്ക്|ilekku|il\\s*ninnu/iu.test(text);
+  return /\b(?:move|shift|bring)\b|മാറ്റൂ?|മാറ്റി\s*തരൂ|മാറ്റിക്കൊടുക്കൂ|കൊണ്ടുപോ/iu.test(text) &&
+    /\b(?:from|to|vc|voice channel)\b|ൽ\s*നിന്ന്|യിൽ\s*നിന്ന്|ലേക്ക്|യിലേക്ക്|ilekku|il\s*ninnu/iu.test(text);
 }
 
 async function executeVoiceMove(guild, actorId, request, client) {
