@@ -77,24 +77,32 @@ function normalizeVoiceTarget(value) {
 
 export function parseVoiceMoveRequest(input) {
   const text = String(input ?? "").normalize("NFKC").trim()
-    .replace(/^sara[,:\s-]*/i, "").replace(/[.!?]+$/g, "").trim();
-  const from = "(?:from|il\\s*ninnu|ൽ\\s*നിന്ന്|യിൽ\\s*നിന്ന്)";
+    .replace(/^sara[,:\\s-]*/i, "").replace(/[.!?]+$/g, "").trim();
   const to = "(?:to|ilekku|ലേക്ക്|യിലേക്ക്)";
   const action = "(?:move|shift|bring|maatt(?:u|oo)?|മാറ്റൂ?|മാറ്റി\\s*തരൂ|മാറ്റിക്കൊടുക്കൂ|കൊണ്ടുപോ)";
-  let match = text.match(new RegExp("^" + action + "\\s+(.+?)\\s+" + from + "\\s+(.+?)\\s+" + to + "\\s+(.+?)$", "iu"));
-  if (!match) match = text.match(new RegExp("^(.+?)\\s+" + from + "\\s+(.+?)\\s+" + to + "\\s+(.+?)\\s+" + action + "$", "iu"));
-  if (!match) match = text.match(new RegExp("^(.+?)\\s+(.+?)(?:-?il\\s*ninnu|-?ൽ\\s*നിന്ന്|-?യിൽ\\s*നിന്ന്)\\s+(.+?)(?:-?ilekku|-?ലേക്ക്|-?യിലേക്ക്)\\s+" + action + "$", "iu"));
+  const selfMatch =
+    text.match(new RegExp("^(?:എന്നെ|എന്നെ തന്നെ|me|myself)\\s+" + to + "\\s+(.+?)\\s+" + action + "$", "iu")) ||
+    text.match(new RegExp("^" + action + "\\s+(?:എന്നെ|me|myself)\\s+" + to + "\\s+(.+?)$", "iu")) ||
+    text.match(new RegExp("^(?:എന്നെ|me|myself)\\s+" + to + "\\s+(.+?)$", "iu"));
+  if (selfMatch) {
+    const destination = String(selfMatch[1]).replace(/(?:-?യിലേക്ക്|-?ലേക്ക്|ilekku|to)$/iu, "").trim();
+    return destination && destination.length <= 100 ? { self: true, destination } : undefined;
+  }
+  const from = "(?:from|il\\\\s*ninnu|ൽ\\\\s*നിന്ന്|യിൽ\\\\s*നിന്ന്)";
+  let match = text.match(new RegExp("^" + action + "\\\\s+(.+?)\\\\s+" + from + "\\\\s+(.+?)\\\\s+" + to + "\\\\s+(.+?)$", "iu"));
+  if (!match) match = text.match(new RegExp("^(.+?)\\\\s+" + from + "\\\\s+(.+?)\\\\s+" + to + "\\\\s+(.+?)\\\\s+" + action + "$", "iu"));
   if (!match) return undefined;
-  const [ , member, source, destination ] = match;
-  const clean = value => String(value).replace(/(?:-?യിൽ\s*നിന്ന്|-?യിലേക്ക്|il\s*ninnu|ilekku)$/iu, "").trim();
+  const [, member, source, destination] = match;
+  const clean = value => String(value).replace(/(?:-?യിൽ\\s*നിന്ന്|-?യിലേക്ക്|il\\s*ninnu|ilekku)$/iu, "").trim();
   const result = { member: String(member).replace(/(?:-?ne|-?നെ|-?യെ)$/iu, "").trim(), source: clean(source), destination: clean(destination) };
   return Object.values(result).every(value => value.length > 0 && value.length <= 100) ? result : undefined;
 }
 
 function isVoiceMoveRequest(input) {
   const text = String(input ?? "");
-  return /\b(?:move|shift|bring)\b|maatt(?:u|oo)?|മാറ്റൂ?|മാറ്റി\s*തരൂ|മാറ്റിക്കൊടുക്കൂ|കൊണ്ടുപോ/iu.test(text) &&
-    /\b(?:from|to|vc|voice channel)\b|ൽ\s*നിന്ന്|യിൽ\s*നിന്ന്|ലേക്ക്|യിലേക്ക്|ilekku|il\s*ninnu/iu.test(text);
+  return /\\b(?:move|shift|bring)\\b|maatt(?:u|oo)?|മാറ്റൂ?|മാറ്റി\\s*തരൂ|മാറ്റിക്കൊടുക്കൂ|കൊണ്ടുപോ/iu.test(text) &&
+    (/\\b(?:from|to|vc|voice channel)\\b|ൽ\\s*നിന്ന്|യിൽ\\s*നിന്ന്|ലേക്ക്|യിലേക്ക്|ilekku|il\\s*ninnu/iu.test(text) ||
+     /(?:എന്നെ|\\bme\\b|\\bmyself\\b)/iu.test(text));
 }
 
 async function executeVoiceMove(guild, actorId, request, client) {
@@ -102,6 +110,26 @@ async function executeVoiceMove(guild, actorId, request, client) {
   if (!parsed) return "ആരെയാണ് ഏത് Voice Channel-ൽ നിന്ന് ഏത് Channel-ലേക്ക് മാറ്റേണ്ടതെന്ന് വ്യക്തമായില്ല. ഇങ്ങനെ പറയൂ: Sara, move Rahul from General VC to Gaming VC.";
   const actor = await guild.members.fetch(actorId);
   const movePermission = PermissionsBitField.Flags.MoveMembers;
+  if (parsed.self) {
+    if (!actor.permissions.has(movePermission)) return "നിങ്ങൾക്ക് Voice Channel മാറ്റാനുള്ള Move Members permission ഇല്ല.";
+    const source = actor.voice.channel;
+    if (!source) return "നിങ്ങൾ ഇപ്പോൾ ഒരു Voice Channel-ലും ഇല്ല.";
+    const channels = await guild.channels.fetch();
+    const key = value => normalizeVoiceTarget(value).replace(/\\s/g, "");
+    const matches = [...channels.values()].filter(channel =>
+      channel && [ChannelType.GuildVoice, ChannelType.GuildStageVoice].includes(channel.type) &&
+      key(channel.name) === key(parsed.destination));
+    if (matches.length !== 1) return matches.length
+      ? "ആ പേരിൽ ഒന്നിലധികം Voice Channel-കൾ ഉണ്ട്. കൃത്യമായ പേര് പറയൂ."
+      : "ആ Voice Channel കണ്ടെത്തിയില്ല: " + parsed.destination + ".";
+    const destination = matches[0];
+    if (source.id === destination.id) return "നിങ്ങൾ ഇതിനകം " + destination.name + "-ലാണ്.";
+    for (const channel of [source, destination]) {
+      if (!channel.permissionsFor(client.user)?.has(movePermission)) return "Miyu-യ്ക്ക് " + channel.name + " channel-ൽ Move Members permission ഇല്ല.";
+    }
+    await actor.voice.setChannel(destination, "Self voice move requested through Sara");
+    return "നിങ്ങളെ " + source.name + "-ൽ നിന്ന് " + destination.name + "-ലേക്ക് മാറ്റി.";
+  }
   if (!actor.permissions.has(movePermission)) return "ഈ അംഗത്തെ Voice Channel-ൽ നിന്ന് മാറ്റാൻ നിങ്ങൾക്ക് Move Members permission ഇല്ല.";
   const members = await guild.members.fetch();
   const key = value => normalizeVoiceTarget(value).replace(/\s/g, "");
