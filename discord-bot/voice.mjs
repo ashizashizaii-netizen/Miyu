@@ -85,7 +85,7 @@ export function parseVoiceMoveRequest(input) {
   if (!match) match = text.match(new RegExp("^(.+?)\\s+" + from + "\\s+(.+?)\\s+" + to + "\\s+(.+?)\\s+" + action + "$", "iu"));
   if (!match) return undefined;
   const [ , member, source, destination ] = match;
-  const clean = value => String(value).replace(/(?:-?യിൽ\\s*നിന്ന്|-?യിലേക്ക്|il\\s*ninnu|ilekku)$/iu, "").trim();
+  const clean = value => String(value).replace(/(?:-?യിൽ\s*നിന്ന്|-?യിലേക്ക്|il\s*ninnu|ilekku)$/iu, "").trim();
   const result = { member: clean(member), source: clean(source), destination: clean(destination) };
   return Object.values(result).every(value => value.length > 0 && value.length <= 100) ? result : undefined;
 }
