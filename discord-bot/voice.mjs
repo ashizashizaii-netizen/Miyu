@@ -83,6 +83,7 @@ export function parseVoiceMoveRequest(input) {
   const action = "(?:move|shift|bring|മാറ്റൂ?|മാറ്റി\\s*തരൂ|മാറ്റിക്കൊടുക്കൂ|കൊണ്ടുപോ)";
   let match = text.match(new RegExp("^" + action + "\\s+(.+?)\\s+" + from + "\\s+(.+?)\\s+" + to + "\\s+(.+?)$", "iu"));
   if (!match) match = text.match(new RegExp("^(.+?)\\s+" + from + "\\s+(.+?)\\s+" + to + "\\s+(.+?)\\s+" + action + "$", "iu"));
+  if (!match) match = text.match(new RegExp("^(.+?)\\s+(.+?)(?:-?il\\s*ninnu|-?ൽ\\s*നിന്ന്|-?യിൽ\\s*നിന്ന്)\\s+(.+?)(?:-?ilekku|-?ലേക്ക്|-?യിലേക്ക്)\\s+" + action + "$", "iu"));
   if (!match) return undefined;
   const [ , member, source, destination ] = match;
   const clean = value => String(value).replace(/(?:-?യിൽ\s*നിന്ന്|-?യിലേക്ക്|il\s*ninnu|ilekku)$/iu, "").trim();
@@ -92,7 +93,7 @@ export function parseVoiceMoveRequest(input) {
 
 function isVoiceMoveRequest(input) {
   const text = String(input ?? "");
-  return /\b(?:move|shift|bring)\b|മാറ്റൂ?|മാറ്റി\s*തരൂ|മാറ്റിക്കൊടുക്കൂ|കൊണ്ടുപോ/iu.test(text) &&
+  return /\b(?:move|shift|bring)\b|maatt(?:u|oo)?|മാറ്റൂ?|മാറ്റി\s*തരൂ|മാറ്റിക്കൊടുക്കൂ|കൊണ്ടുപോ/iu.test(text) &&
     /\b(?:from|to|vc|voice channel)\b|ൽ\s*നിന്ന്|യിൽ\s*നിന്ന്|ലേക്ക്|യിലേക്ക്|ilekku|il\s*ninnu/iu.test(text);
 }
 
