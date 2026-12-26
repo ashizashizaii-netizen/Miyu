@@ -80,14 +80,14 @@ export function parseVoiceMoveRequest(input) {
     .replace(/^sara[,:\s-]*/i, "").replace(/[.!?]+$/g, "").trim();
   const from = "(?:from|il\\s*ninnu|ൽ\\s*നിന്ന്|യിൽ\\s*നിന്ന്)";
   const to = "(?:to|ilekku|ലേക്ക്|യിലേക്ക്)";
-  const action = "(?:move|shift|bring|മാറ്റൂ?|മാറ്റി\\s*തരൂ|മാറ്റിക്കൊടുക്കൂ|കൊണ്ടുപോ)";
+  const action = "(?:move|shift|bring|maatt(?:u|oo)?|മാറ്റൂ?|മാറ്റി\\s*തരൂ|മാറ്റിക്കൊടുക്കൂ|കൊണ്ടുപോ)";
   let match = text.match(new RegExp("^" + action + "\\s+(.+?)\\s+" + from + "\\s+(.+?)\\s+" + to + "\\s+(.+?)$", "iu"));
   if (!match) match = text.match(new RegExp("^(.+?)\\s+" + from + "\\s+(.+?)\\s+" + to + "\\s+(.+?)\\s+" + action + "$", "iu"));
   if (!match) match = text.match(new RegExp("^(.+?)\\s+(.+?)(?:-?il\\s*ninnu|-?ൽ\\s*നിന്ന്|-?യിൽ\\s*നിന്ന്)\\s+(.+?)(?:-?ilekku|-?ലേക്ക്|-?യിലേക്ക്)\\s+" + action + "$", "iu"));
   if (!match) return undefined;
   const [ , member, source, destination ] = match;
   const clean = value => String(value).replace(/(?:-?യിൽ\s*നിന്ന്|-?യിലേക്ക്|il\s*ninnu|ilekku)$/iu, "").trim();
-  const result = { member: clean(member), source: clean(source), destination: clean(destination) };
+  const result = { member: String(member).replace(/(?:-?ne|-?നെ|-?യെ)$/iu, "").trim(), source: clean(source), destination: clean(destination) };
   return Object.values(result).every(value => value.length > 0 && value.length <= 100) ? result : undefined;
 }
 
