@@ -29,8 +29,8 @@ const VOICE_PREFIX = "miyu:setvoice:";
 const VOICE_FILE = process.env.MIYU_VOICE_SETTINGS_FILE || "miyu-voice-settings.json";
 const commands = {
   setvoice: "Choose Sara’s Live voice.",
-  join: "Join your voice channel and opt in to sending your voice to Gemini.",
-  listen: "Allow Gemini voice input and private 7-day text audit of direct Sara calls.",
+  join: "Join your voice channel. With local wake mode, everyone can speak hands-free after the public notice; /mute opts out.",
+  listen: "Opt in to Gemini voice input and private 7-day text audit of direct Sara calls.",
   mute: "Stop Sara from listening to your voice.",
   unmute: "Resume Gemini voice input and private 7-day text audit of direct Sara calls.",
   leave: "Disconnect Sara and end this AI voice conversation.",
@@ -276,8 +276,8 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
   const recognitionTotalMs = 8500;
   const wakeMode = wakeEngine();
   const wakeDisclosure = wakeMode === "local"
-    ? "Opted-in microphone audio is checked locally for Sara’s name. Audio and display names may be sent to Google Gemini only after a local match (including possible false matches), or during the same speaker’s short follow-up window; Gemini verifies direct calls."
-    : "Opted-in microphone audio and display names are sent to Google Gemini for wake checks, even when not addressing Sara.";
+    ? "After this public notice, microphone audio from everyone in this voice channel is checked locally on the bot host for Sara’s name. Audio and display names are sent to Google Gemini only after a local match (including possible false matches), or during the same speaker’s short follow-up window; Gemini verifies direct calls. Use /mute to opt out."
+    : "Only users who explicitly use /listen or /unmute have microphone audio and display names sent to Google Gemini for wake checks, even when not addressing Sara.";
   console.log("Sara wake engine:", wakeMode, wakeMode === "local" ? "(offline keyword spotting; no silent cloud fallback)" : "(legacy cloud recognition)");
   const audit = createVoiceAudit({ onError: () => console.warn("Sara private voice audit storage unavailable") });
   const liveKey = process.env.GEMINI_LIVE_API_KEY || apiKey;
@@ -353,7 +353,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         author: { name: "SARA AI" },
         title: "Voice Control",
         description: stopped ? "This session has ended. Use `/join` to reconnect." :
-          "Say **Sara** to talk hands-free after opting in. Each member runs `/listen` once per session to share their own mic audio for wake checks. `/mute` stops listening. Read **Privacy** before opting in.",
+          (wakeMode === "local" ? "Anyone in this voice channel can say **Sara** hands-free. Audio is checked locally for the wake word; only possible calls are sent to Google Gemini. Use `/mute` to opt out. " : "Say **Sara** hands-free after using `/listen` once per session. `/mute` stops listening. ") + "Read **Privacy** for details.",
         color: stopped ? 0x656575 : 0x8b5cf6,
         ...(avatar ? { thumbnail: { url: avatar } } : {}),
         fields: [
@@ -1276,7 +1276,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     if (!permissions?.has([PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.Connect, PermissionsBitField.Flags.Speak, PermissionsBitField.Flags.SendMessages]) || typeof channel.send !== "function") {
       return respond("Sara-ന് Voice Channel-ൽ View Channel, Connect, Speak, Send Messages permissions നൽകുക.");
     }
-    const state = { voiceChannel: channel, consented: new Set([member.id]), auditConsented: new Set(), phase: "connecting", mode: "live", reply: [], replyBytes: 0, closed: false, voice: selectedVoice, cueAbort: new AbortController(),
+    const state = { voiceChannel: channel, consented: new Set(wakeMode === "local" ? [...channel.members.keys()] : [member.id]), auditConsented: new Set(), phase: "connecting", mode: "live", reply: [], replyBytes: 0, closed: false, voice: selectedVoice, cueAbort: new AbortController(),
       captures: new Map(), pendingTurns: [], wakeChecks: new Set(), lastWakeAt: new Map(), awaitingQuestion: new Map(), panelId: randomUUID() };
     active = state;
     try {
@@ -1387,7 +1387,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       state.connection.receiver.speaking.on("start", userId => capture(state, userId));
       resetIdle(state);
       state.sessionTimer = setTimeout(() => end(state, "8 minute session limit reached. Use /join for a new session."), SESSION_MS);
-      await respond("Sara is ready. നിങ്ങൾക്ക് സാറ എന്ന് വിളിച്ച് സംസാരിക്കാം. മറ്റുള്ളവർ ഓരോരുത്തരും /listen ഒരിക്കൽ ഉപയോഗിച്ച് opt in ചെയ്താൽ button അമർത്താതെ സാറ എന്ന് വിളിച്ച് സംസാരിക്കാം.");
+      await respond(wakeMode === "local" ? "Sara ready. ഈ Voice Channel-ിലുള്ള എല്ലാവർക്കും button അല്ലെങ്കിൽ /listen ഇല്ലാതെ സാറ എന്ന് വിളിച്ച് സംസാരിക്കാം. Audio wake-word check local ആയി നടക്കും; /mute ഉപയോഗിച്ച് ഒഴിവാകാം." : "Sara ready. സംസാരിക്കാൻ ഓരോരുത്തരും /listen ഉപയോഗിച്ച് opt in ചെയ്യണം.");
       void showPanel(state, state.voiceChannel);
       console.log("Sara voice ready");
       void logger.info("Voice connected", state.mode === "live" ? "Gemini Live mode." : "Text/TTS fallback mode.");
@@ -1425,10 +1425,15 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
   // A user leaving the voice channel automatically loses consent.
   client.on(Events.VoiceStateUpdate, (oldState, newState) => {
     const state = active;
-    if (!state || oldState.channelId !== state.voiceChannel.id || newState.channelId === oldState.channelId) return;
-    if (oldState.id === client.user.id) return end(state, "Bot moved or disconnected.");
-    revokeVoice(state, oldState.id);
-    if (!state.voiceChannel.members.some(member => !member.user.bot && member.id !== oldState.id)) {
+    if (!state || newState.channelId === oldState.channelId) return;
+    if (oldState.id === client.user.id && oldState.channelId === state.voiceChannel.id) return end(state, "Bot moved or disconnected.");
+    if (oldState.channelId === state.voiceChannel.id) revokeVoice(state, oldState.id);
+    if (wakeMode === "local" && newState.channelId === state.voiceChannel.id && newState.id !== client.user.id) {
+      state.consented.add(newState.id);
+      void state.voiceChannel.send({ content: `<@${newState.id}> Sara voice notice: microphone audio is checked locally for the wake word; possible calls are sent to Google Gemini. Use /mute to opt out.`, allowedMentions: { users: [newState.id] } }).catch(() => {});
+      refreshPanel(state);
+    }
+    if (oldState.channelId === state.voiceChannel.id && !state.voiceChannel.members.some(member => !member.user.bot)) {
       end(state, "No human participants remain.");
     }
   });
