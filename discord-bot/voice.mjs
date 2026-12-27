@@ -22,6 +22,7 @@ import { createLocalWake, shouldSendWakeAudio, wakeEngine } from "./local-wake.m
 import { parseAddressDecision, buildAddressPrompt, followupAllowed, nextQuestionWindow, extendQuestionWindow, chooseWakeChecks, FALLBACK_SILENCE_MS, staleVoiceTurn, replacePendingWakeChecks, unnecessaryLocalNegative, MAX_PENDING_REPLY_AGE_MS } from "./voice-recognition.mjs";
 import { openLiveAttempt, isIdleLiveClose } from "./voice-live-session.mjs";
 import { createCueCache, generateLiveCue, shouldPlayCue, CUE_DELAY_MS } from "./voice-cue.mjs";
+import { connectOpenAIRealtime, recognizeOpenAIVoice, generateOpenAIText, speakOpenAI } from "./openai-voice.mjs";
 export { isLiveQuotaError } from "./gemini-voice-router.mjs";
 
 const VOICES = ["Kore", "Aoede", "Leda", "Zephyr", "Despina", "Callirrhoe", "Laomedeia"];
@@ -229,7 +230,7 @@ export function ttsToPcm(audio) {
   return bytes;
 }
 
-export function installVoice(client, { apiKey, textChannelId, liveModel = "gemini-live-1", logger = { info() {}, warn() {}, error() {} } }) {
+export function installVoice(client, { apiKey, textChannelId, liveModel = "gemini-live-1", getProvider = () => "gemini-primary", logger = { info() {}, warn() {}, error() {} } }) {
   // One call across the bot keeps CPU, RAM, and API usage bounded on small hosts.
   let active;
   let selectedVoice = "Kore";
@@ -275,12 +276,18 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
   const recognitionTimeoutMs = 4000;
   const recognitionTotalMs = 8500;
   const wakeMode = wakeEngine();
-  const wakeDisclosure = wakeMode === "local"
-    ? "After this public notice, microphone audio from everyone in this voice channel is checked locally on the bot host for Sara’s name. Audio and display names are sent to Google Gemini only after a local match (including possible false matches), or during the same speaker’s short follow-up window; Gemini verifies direct calls. Use /mute to opt out."
-    : "Only users who explicitly use /listen or /unmute have microphone audio and display names sent to Google Gemini for wake checks, even when not addressing Sara.";
+  const wakeDisclosure = provider => {
+    const service = provider === "openai" ? "OpenAI" : "Google Gemini";
+    return wakeMode === "local"
+      ? "After this public notice, microphone audio is checked locally on the bot host for Sara’s name. Audio is sent to " + service + " only after a local match or during the same speaker’s short follow-up window. Use /mute to opt out."
+      : "Only users who explicitly use /listen or /unmute have microphone audio and display names sent to " + service + " for wake checks. Use /mute to opt out.";
+  };
   console.log("Sara wake engine:", wakeMode, wakeMode === "local" ? "(offline keyword spotting; no silent cloud fallback)" : "(legacy cloud recognition)");
   const audit = createVoiceAudit({ onError: () => console.warn("Sara private voice audit storage unavailable") });
   const liveKey = process.env.GEMINI_LIVE_API_KEY || apiKey;
+  const openaiKey = process.env.OPENAI_API_KEY;
+  const openaiRealtimeModel = process.env.OPENAI_REALTIME_MODEL || "gpt-realtime";
+  const openaiVoice = process.env.OPENAI_VOICE || "marin";
   const backupKey = process.env.GEMINI_API_KEY_2;
   const cueEnabled = process.env.MIYU_VOICE_CUE !== "0";
   const getCue = createCueCache({
@@ -296,7 +303,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
   const switchLogChannelId = process.env.DISCORD_KEY_SWITCH_LOG_CHANNEL_ID;
   const sendSwitchLog = ({ from, to, stage, reason }) => {
     if (!/^\d{17,20}$/.test(switchLogChannelId || "")) return;
-    const content = `Gemini API key switch: ${from} -> ${to}\nService: ${stage}\nReason: ${reason}\nTime: ${new Date().toISOString()}`;
+    const content = `AI provider/key switch: ${from} -> ${to}\nService: ${stage}\nReason: ${reason}\nTime: ${new Date().toISOString()}`;
     void (async () => {
       try {
         const channel = await client.channels.fetch(switchLogChannelId);
@@ -325,7 +332,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
   if (tracing) console.log("Sara voice timing logs enabled (hosting console only; milliseconds).");
   const safeLog = (label, error) => {
     const raw = String(error?.message ?? error ?? "");
-    console.warn(label, [...new Set([apiKey, liveKey, backupKey].filter(Boolean))].reduce((value, key) => value.split(key).join("[redacted]"), raw).slice(0, 250));
+    console.warn(label, [...new Set([apiKey, liveKey, backupKey, openaiKey].filter(Boolean))].reduce((value, key) => value.split(key).join("[redacted]"), raw).slice(0, 250));
     void logger.error(label.replace(/:$/, ""), "See hosting console for details.");
   };
   // Only participant-facing text (not operational logs) goes to voice chat.
