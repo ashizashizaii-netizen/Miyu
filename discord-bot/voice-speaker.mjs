@@ -21,6 +21,12 @@ export function wakeAcknowledgement(name) {
 }
 
 export function sendNamedVoiceTurn(live, pcm, name, acknowledgement, transcript) {
+  if (typeof live.sendOpenAIAudio === "function") {
+    // The GPT-Live session performs its own native speech understanding and response.
+    // Send the verified original clip so it hears the speaker and Malayalam pronunciation.
+    live.sendOpenAIAudio(pcm);
+    return;
+  }
   // Recognition already produced the question. One ordered user turn avoids
   // asking the Live model to recognize the same audio/wake word a second time.
   // Live still generates its own native audio reply (not external TTS).
