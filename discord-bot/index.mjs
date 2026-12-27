@@ -14,7 +14,7 @@ const { GEMINI_API_KEY, OPENAI_API_KEY } = process.env;
 if (!DISCORD_TOKEN || !/^\d{17,20}$/.test(DISCORD_CHANNEL_ID ?? "")) {
   throw new Error("Set DISCORD_TOKEN and DISCORD_CHANNEL_ID.");
 }
-if (!GEMINI_API_KEY) throw new Error("Set GEMINI_API_KEY in .env or hosting environment variables.");
+if (!GEMINI_API_KEY && !OPENAI_API_KEY) throw new Error("Set GEMINI_API_KEY or OPENAI_API_KEY in hosting environment variables.");
 const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
 const OPENAI_MODEL = process.env.OPENAI_MODEL || "gpt-4.1-mini";
 const PROVIDER_FILE = process.env.AI_PROVIDER_SETTINGS_FILE || "./ai-provider-settings.json";
@@ -42,6 +42,7 @@ try {
     textChannelId: DISCORD_CHANNEL_ID,
     logger,
     liveModel: process.env.GEMINI_LIVE_MODEL || "gemini-live-1",
+    getProvider: guildId => providerByGuild.get(guildId) || (GEMINI_API_KEY ? "gemini-primary" : "openai"),
   });
 } catch (error) {
   voiceUnavailable = true;
