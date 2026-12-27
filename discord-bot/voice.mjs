@@ -1071,6 +1071,25 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       state.awaitingQuestion.set(turn.userId, { ...nextQuestionWindow(turn, promptAt), after: promptAt, retry: true });
       trace("repeat-requested", turn.id, "single same-speaker followup");
     };
+    if (state.provider === "openai") {
+      void (async () => {
+        try {
+          const pcm = await speakOpenAI({ apiKey: openaiKey, text: repeatPhrase, voice: openaiVoice, signal: state.cueAbort.signal });
+          if (state.closed || !isEligible(state, turn.userId)) return;
+          state.cuePlaying = true;
+          state.player.play(createAudioResource(Readable.from([geminiToDiscord(pcm)]),
+            { inputType: StreamType.Raw, silencePaddingFrames: 0 }));
+          openRetry();
+        } catch (error) {
+          if (!state.closed) {
+            safeLog("Sara OpenAI repeat speech failed:", error);
+            void notice(state, repeatPhrase);
+            openRetry();
+          }
+        }
+      })();
+      return;
+    }
     if (state.repeatAudio) {
       try {
         state.cuePlaying = true;
