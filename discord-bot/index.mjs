@@ -2,6 +2,7 @@ import { isDiscordStatusQuestion, discordStatusReply } from "./discord-status.mj
 import { isMinecraftStatusQuestion, minecraftStatusReply } from "./minecraft-status.mjs";
 import { config } from "dotenv";
 import { fileURLToPath } from "node:url";
+import { readFile, writeFile, rename } from "node:fs/promises";
 import { MIYU_TEXT_INSTRUCTION } from "./knowledge.mjs";
 import { createLogger } from "./logger.mjs";
 
@@ -9,12 +10,19 @@ config({ path: fileURLToPath(new URL("./.env", import.meta.url)) });
 import { ApplicationCommandOptionType, Client, Events, GatewayIntentBits, PermissionFlagsBits } from "discord.js";
 
 const { DISCORD_TOKEN, DISCORD_CHANNEL_ID, DISCORD_LOG_CHANNEL_ID } = process.env;
-const { GEMINI_API_KEY } = process.env;
+const { GEMINI_API_KEY, OPENAI_API_KEY } = process.env;
 if (!DISCORD_TOKEN || !/^\d{17,20}$/.test(DISCORD_CHANNEL_ID ?? "")) {
   throw new Error("Set DISCORD_TOKEN and DISCORD_CHANNEL_ID.");
 }
 if (!GEMINI_API_KEY) throw new Error("Set GEMINI_API_KEY in .env or hosting environment variables.");
 const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+const OPENAI_MODEL = process.env.OPENAI_MODEL || "gpt-4.1-mini";
+const PROVIDER_FILE = process.env.AI_PROVIDER_SETTINGS_FILE || "./ai-provider-settings.json";
+const providerByGuild = new Map();
+try { const saved = JSON.parse(await readFile(PROVIDER_FILE, "utf8")); for (const [id, p] of Object.entries(saved)) if (["gemini-primary","gemini-secondary","openai"].includes(p)) providerByGuild.set(id,p); } catch (e) { if (e.code !== "ENOENT") console.warn("AI settings load failed."); }
+async function saveProviders(){const t=PROVIDER_FILE+".tmp";await writeFile(t,JSON.stringify(Object.fromEntries(providerByGuild)),{mode:0o600});await rename(t,PROVIDER_FILE);}
+function availableProviders(){return [...(GEMINI_API_KEY?[{id:"gemini-primary",label:"Gemini Primary"}]:[]),...(process.env.GEMINI_API_KEY_2?[{id:"gemini-secondary",label:"Gemini Secondary"}]:[]),...(OPENAI_API_KEY?[{id:"openai",label:"OpenAI"}]:[])];}
+function providerPanel(g){const a=availableProviders(),s=providerByGuild.get(g)||"gemini-primary";return {content:"**Sara AI Provider Settings**\\nChoose the provider for this server.\\nCurrent: **"+(a.find(x=>x.id===s)?.label||"Gemini Primary")+"**",components:a.map(x=>({type:1,components:[{type:2,style:x.id===s?3:2,label:x.label,custom_id:"ai-provider:"+x.id}]})),allowedMentions:{parse:[]}};}
 const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_MODEL)}:generateContent`;
 
 const client = new Client({
@@ -65,6 +73,7 @@ async function registerClearCommand() {
     const channel = await client.channels.fetch(DISCORD_CHANNEL_ID);
     if (!channel?.guildId) throw new Error("Configured text channel is not in a guild");
     clearGuildId = channel.guildId;
+    await client.application.commands.create({ name: "setkey", description: "Choose the AI provider for this server", defaultMemberPermissions: PermissionFlagsBits.ManageGuild }, clearGuildId);
     await client.application.commands.create({
       name: "clear",
       description: "Delete the most recent messages in this channel",
@@ -86,6 +95,8 @@ async function registerClearCommand() {
 client.once(Events.ClientReady, registerClearCommand);
 
 client.on(Events.InteractionCreate, async (interaction) => {
+  if (interaction.isButton() && interaction.customId.startsWith("ai-provider:")) { if (!interaction.inGuild() || !interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) { await interaction.reply({content:"Manage Server permission required.",ephemeral:true}); return; } const id=interaction.customId.slice("ai-provider:".length); if(!availableProviders().some(p=>p.id===id)){await interaction.reply({content:"Provider not configured.",ephemeral:true});return;} providerByGuild.set(interaction.guildId,id); try{await saveProviders();}catch{await interaction.reply({content:"Could not save provider setting.",ephemeral:true});return;} await interaction.update(providerPanel(interaction.guildId)); return; }
+  if (interaction.isChatInputCommand() && interaction.commandName === "setkey") { if(!interaction.inGuild() || !interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)){await interaction.reply({content:"Manage Server permission required.",ephemeral:true});return;} await interaction.reply({...providerPanel(interaction.guildId),ephemeral:true}); return; }
   if (!interaction.isChatInputCommand() || interaction.commandName !== "clear") return;
   let locked = false;
   let deleted = 0;
@@ -186,23 +197,7 @@ client.on(Events.MessageCreate, async (message) => {
       role: item.role === "model" ? "model" : "user",
       parts: [{ text: item.text }],
     })), { role: "user", parts: [{ text }] }];
-    const response = await fetch(geminiUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY },
-      body: JSON.stringify({
-        contents,
-        systemInstruction: { parts: [{ text: MIYU_TEXT_INSTRUCTION }] },
-        generationConfig: { maxOutputTokens: 1024, temperature: 0.7 },
-      }),
-      signal: AbortSignal.timeout(45000),
-    });
-    if (!response.ok) {
-      const details = await response.text();
-      throw new Error(`Gemini API status ${response.status}: ${details.slice(0, 300)}`);
-    }
-    const data = await response.json();
-    const reply = (data.candidates?.[0]?.content?.parts ?? []).map((part) => part.text ?? "").join("");
-    if (!reply.trim()) throw new Error("Empty Gemini reply.");
+    const selectedProvider=message.guildId?(providerByGuild.get(message.guildId)||"gemini-primary"):"gemini-primary"; let reply;\n    if(selectedProvider==="openai"){if(!OPENAI_API_KEY)throw new Error("OPENAI_API_KEY missing.");const response=await fetch("https://api.openai.com/v1/responses",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+OPENAI_API_KEY},body:JSON.stringify({model:OPENAI_MODEL,instructions:MIYU_TEXT_INSTRUCTION,input:contents.map(x=>({role:x.role==="model"?"assistant":"user",content:x.parts.map(p=>p.text).join("")})),max_output_tokens:1024}),signal:AbortSignal.timeout(45000)});if(!response.ok)throw new Error("OpenAI API status "+response.status+": "+(await response.text()).slice(0,300));const data=await response.json();reply=(data.output||[]).flatMap(x=>x.content||[]).filter(x=>x.type==="output_text").map(x=>x.text||"").join("");}else{const key=selectedProvider==="gemini-secondary"?process.env.GEMINI_API_KEY_2:GEMINI_API_KEY;if(!key)throw new Error("Selected Gemini key missing.");const response=await fetch(geminiUrl,{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":key},body:JSON.stringify({contents,systemInstruction:{parts:[{text:MIYU_TEXT_INSTRUCTION}]},generationConfig:{maxOutputTokens:1024,temperature:0.7}}),signal:AbortSignal.timeout(45000)});if(!response.ok)throw new Error("Gemini API status "+response.status+": "+(await response.text()).slice(0,300));const data=await response.json();reply=(data.candidates?.[0]?.content?.parts??[]).map(p=>p.text??"").join("");}\n    if (!reply.trim()) throw new Error("Empty Gemini reply.");
 
     const [first, ...rest] = chunks(reply.trim());
     await message.reply(first);
