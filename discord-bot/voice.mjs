@@ -779,7 +779,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     liveRetryAt = quota ? Math.max(quotaRetryAt(error, now), now + LIVE_QUOTA_RETRY_MS) : now + LIVE_RETRY_MS;
     liveFallbackNotice = quota ? FALLBACK_NOTICE : LIVE_UNAVAILABLE_NOTICE;
     state.mode = "fallback";
-    void logger.warn(quota ? "Gemini Live quota reached" : "Gemini Live unavailable", "Switched to Gemini audio/text and TTS fallback.");
+    void logger.warn((state.provider === "openai" ? "OpenAI Live" : "Gemini Live") + (quota ? " quota reached" : " unavailable"), state.provider === "openai" ? "Switched to OpenAI transcription, text and speech fallback." : "Switched to Gemini audio/text and TTS fallback.");
     state.reconnectSoon = false;
     state.sayFallbackNotice = true;
     clearTimeout(state.responseTimer);
@@ -840,7 +840,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       if (!pcm.length) continue;
       if (!state.replyBytes) {
         clearTimeout(state.responseTimer);
-        state.responseTimer = setTimeout(() => switchToFallback(state, new Error("Gemini Live audio reply stalled")), LIVE_AUDIO_REPLY_MS);
+        state.responseTimer = setTimeout(() => switchToFallback(state, new Error((state.provider === "openai" ? "OpenAI Live" : "Gemini Live") + " audio reply stalled")), LIVE_AUDIO_REPLY_MS);
       }
       pushAudio(state, pcm);
       if (state.closed) return;
@@ -848,8 +848,8 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     if (content.turnComplete) {
       if (!state.replyBytes && !state.playStream) {
         // A completed Live turn without any audible audio must not be treated as success.
-        console.warn("Sara Gemini Live completed without audio; using fallback");
-        switchToFallback(state, new Error("Gemini Live returned no audio"));
+        console.warn("Sara " + (state.provider === "openai" ? "OpenAI Live" : "Gemini Live") + " completed without audio; using fallback");
+        switchToFallback(state, new Error((state.provider === "openai" ? "OpenAI Live" : "Gemini Live") + " returned no audio"));
       } else finishAudio(state);
     }
   }
