@@ -121,15 +121,15 @@ function resample16To24(pcm) {
 
 // GPT-Live server-to-server WebSocket. Audio is streamed as raw PCM16;
 // the model owns turn-taking and emits output_audio.delta events.
-export async function connectOpenAILive({ apiKey, model = process.env.OPENAI_LIVE_MODEL || "gpt-live-1.2", voice = "marin", instructions, signal, onMessage, onFailure }) {
-  const ws = new WebSocket("wss://api.openai.com/v1/live/sessions", {
+export async function connectOpenAILive({ apiKey, model = process.env.OPENAI_LIVE_MODEL || "gpt-live-1.2", voice = "marin", instructions, signal, onMessage, onFailure, WebSocketImpl = WebSocket }) {
+  const ws = new WebSocketImpl("wss://api.openai.com/v1/live/sessions", {
     headers: { Authorization: "Bearer " + apiKey },
     handshakeTimeout: 12000,
     maxPayload: 8 * 1024 * 1024,
   });
   let started = false, closed = false, closing = false, lastAudioAt = 0, finishTimer, closeTimer;
   const send = event => {
-    if (closed || ws.readyState !== WebSocket.OPEN) throw new Error("OpenAI Live session is not connected.");
+    if (closed || ws.readyState !== WebSocketImpl.OPEN) throw new Error("OpenAI Live session is not connected.");
     ws.send(JSON.stringify(event));
   };
   const fail = error => {
