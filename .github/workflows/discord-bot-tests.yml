@@ -1,0 +1,26 @@
+name: Discord bot tests
+
+on:
+  push:
+    paths:
+      - "discord-bot/**"
+      - ".github/workflows/discord-bot-tests.yml"
+  pull_request:
+    paths:
+      - "discord-bot/**"
+      - ".github/workflows/discord-bot-tests.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: discord-bot/package-lock.json
+      - name: Install dependencies
+        run: npm install --prefix discord-bot --no-fund --no-audit
+      - name: Run tests
+        run: npm test --prefix discord-bot
