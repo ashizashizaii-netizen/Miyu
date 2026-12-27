@@ -678,6 +678,29 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     if (state.live) return Promise.resolve(state.live);
     if (state.liveConnecting) return state.liveConnecting;
     const promise = (async () => {
+      if (state.provider === "openai") {
+        if (!openaiKey) throw new Error("OPENAI_API_KEY is not configured for the selected voice provider.");
+        const token = {};
+        const controller = new AbortController();
+        state.liveToken = token;
+        state.liveAttemptAbort = controller;
+        const current = () => !state.closed && state.mode === "live" && state.liveToken === token;
+        try {
+          const session = await connectOpenAIRealtime({
+            apiKey: openaiKey, model: openaiRealtimeModel, voice: openaiVoice,
+            instructions: MIYU_VOICE_INSTRUCTION + " If a user says your name alone or greets you, respond briefly and naturally; in Malayalam you may say പറഞ്ഞോളൂ or ഹലോ.",
+            signal: controller.signal,
+            onMessage: msg => { try { receiveModel(state, msg); } catch (error) { safeLog("Sara OpenAI Realtime response failed:", error); end(state, "Invalid OpenAI voice response."); } },
+            onFailure: error => liveError(state, error, "Sara OpenAI Realtime closed/error:"),
+          });
+          if (!current()) { session.close(); throw new Error("OpenAI Realtime session replaced."); }
+          state.live = session;
+          state.liveActiveKey = "openai";
+          state.sayFallbackNotice = false;
+          trace("live-connected", null, "provider=openai model=" + openaiRealtimeModel);
+          return session;
+        } finally { if (state.liveAttemptAbort === controller) state.liveAttemptAbort = undefined; }
+      }
       const { GoogleGenAI, Modality } = await import("@google/genai");
       if (state.closed) throw new Error("Voice session closed");
       const modelName = liveModel.replace(/^models\//, "");
