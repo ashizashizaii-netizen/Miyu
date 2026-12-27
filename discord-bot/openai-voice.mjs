@@ -1,7 +1,6 @@
 import WebSocket from "ws";
 
 const API = "https://api.openai.com/v1";
-const DEFAULT_REALTIME_MODEL = process.env.OPENAI_REALTIME_MODEL || "gpt-realtime";
 const DEFAULT_TEXT_MODEL = process.env.OPENAI_VOICE_TEXT_MODEL || process.env.OPENAI_MODEL || "gpt-4.1-mini";
 const DEFAULT_TRANSCRIBE_MODEL = process.env.OPENAI_TRANSCRIBE_MODEL || "gpt-4o-mini-transcribe";
 const DEFAULT_TTS_MODEL = process.env.OPENAI_TTS_MODEL || "gpt-4o-mini-tts";
@@ -102,8 +101,8 @@ export async function speakOpenAI({ apiKey, text, voice = "marin", signal }) {
   return pcm;
 }
 
-// Adapter exposes the small subset of the Gemini Live session interface used by
-// Sara's existing turn scheduler, while all transport and generation stay on OpenAI.
+// Adapter exposes the small session interface Sara's existing turn scheduler uses;
+// audio transport and native speech generation are handled entirely by GPT-Live.
 function resample16To24(pcm) {
   const count = Math.floor(pcm.length / 2);
   const outputCount = Math.floor(count * 1.5);
