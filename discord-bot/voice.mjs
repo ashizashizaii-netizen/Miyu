@@ -1306,12 +1306,14 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     if (!permissions?.has([PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.Connect, PermissionsBitField.Flags.Speak, PermissionsBitField.Flags.SendMessages]) || typeof channel.send !== "function") {
       return respond("Sara-ന് Voice Channel-ൽ View Channel, Connect, Speak, Send Messages permissions നൽകുക.");
     }
-    const state = { voiceChannel: channel, consented: new Set(wakeMode === "local" ? [...channel.members.keys()] : [member.id]), auditConsented: new Set(), phase: "connecting", mode: "live", reply: [], replyBytes: 0, closed: false, voice: selectedVoice, cueAbort: new AbortController(),
+    const provider = getProvider(channel.guild.id) === "openai" ? "openai" : "gemini";
+    if (provider === "openai" && !openaiKey) return respond("OpenAI തിരഞ്ഞെടുത്തിട്ടുണ്ട്, പക്ഷേ OPENAI_API_KEY host-ൽ ലഭ്യമല്ല.");
+    const state = { provider, voiceChannel: channel, consented: new Set(wakeMode === "local" ? [...channel.members.keys()] : [member.id]), auditConsented: new Set(), phase: "connecting", mode: "live", reply: [], replyBytes: 0, closed: false, voice: selectedVoice, cueAbort: new AbortController(),
       captures: new Map(), pendingTurns: [], wakeChecks: new Set(), lastWakeAt: new Map(), awaitingQuestion: new Map(), panelId: randomUUID() };
     active = state;
     try {
       // Public disclosure before receiving audio. Joining opts in only the command user.
-      state.privacyNotice = await channel.send({embeds: [{ title: "Sara · Voice Notice", color: 0x3498db, description: wakeDisclosure + " Listen also enables a private 7-day text audit of direct calls. Read **Privacy** in the control panel for details." }], allowedMentions: {parse: []}});
+      state.privacyNotice = await channel.send({embeds: [{ title: "Sara · Voice Notice", color: 0x3498db, description: wakeDisclosure(provider) + " Listen also enables a private 7-day text audit of direct calls. Read **Privacy** in the control panel for details." }], allowedMentions: {parse: []}});
       state.privacyNoticeExpiresAt = Date.now() + 60_000;
       const privacyTimer = setTimeout(() => maybeDeletePrivacyNotice(state), 60_000);
       privacyTimer.unref?.();
@@ -1332,19 +1334,20 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       // The short cue is synthesized only if absent from the cache, before
       // opening the conversation's Live connection (no competing Live session).
       // A synthesis failure never prevents /join or changes Live quota state.
-      void getRepeat({ model: liveModel, voice: state.voice, signal: state.cueAbort.signal,
-        allowGenerate: Date.now() >= liveRetryAt }).then(audio => {
-        if (!state.closed) state.repeatAudio = audio;
-      }).catch(error => safeLog("Sara repeat cue unavailable:", error));
-      if (cueEnabled) {
-        state.cueAudio = await getCue({ model: liveModel, voice: state.voice, signal: state.cueAbort.signal,
-          allowGenerate: Date.now() >= liveRetryAt });
-        if (state.closed) return;
+      if (provider === "gemini") {
+        void getRepeat({ model: liveModel, voice: state.voice, signal: state.cueAbort.signal,
+          allowGenerate: Date.now() >= liveRetryAt }).then(audio => { if (!state.closed) state.repeatAudio = audio; })
+          .catch(error => safeLog("Sara repeat cue unavailable:", error));
+        if (cueEnabled) {
+          state.cueAudio = await getCue({ model: liveModel, voice: state.voice, signal: state.cueAbort.signal,
+            allowGenerate: Date.now() >= liveRetryAt });
+          if (state.closed) return;
+        }
       }
       if (Date.now() < liveRetryAt) {
         state.mode = "fallback";
         state.sayFallbackNotice = true;
-        console.log("Sara voice started in fallback mode (Gemini Live cooldown)");
+        console.log("Sara voice started in fallback mode (" + provider + " Live cooldown)");
         void logger.warn("Voice started in fallback mode", "Gemini Live retry cooldown is active.");
       } else {
         try { await ensureLive(state); }
@@ -1510,7 +1513,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
           return;
         }
         if (name === "privacy") {
-          await interaction.editReply({ embeds: [{ title: "Sara · Privacy", color: 0x3498db, description: (wakeMode === "local" ? "In local wake mode, everyone currently in this voice channel and anyone who joins is checked locally for the wake word. /mute opts you out. " : "In Gemini wake mode, only users who explicitly use /listen or /unmute are processed. ") + wakeDisclosure + " Replies are audible in the call; if Live quota is exhausted, Google text/TTS models may be used. If Gemini TTS is unavailable, only the generated reply text (which may include your display name) may be sent to Microsoft Edge Read Aloud for speech; your microphone audio is never sent to Microsoft. If speech is unavailable, a text reply may appear in this voice channel chat. /mute stops your own input without disconnecting Sara; /leave ends the call. No audio is saved by this bot. /listen or /unmute also consents to private quality-audit text of direct calls to Sara for up to 7 days (no account IDs or audio, no ordinary conversation). Use /mute to stop both. /join alone does not opt you into the audit." }], allowedMentions: { parse: [] } });
+          await interaction.editReply({ embeds: [{ title: "Sara · Privacy", color: 0x3498db, description: (wakeMode === "local" ? "In local wake mode, everyone currently in this voice channel and anyone who joins is checked locally for the wake word. /mute opts you out. " : "Only users who explicitly use /listen or /unmute are processed. ") + wakeDisclosure(state.provider) + (state.provider === "openai" ? " Live voice, wake verification, fallback text and speech use OpenAI. If Live is unavailable, OpenAI transcription, text and speech endpoints are used. " : " Live voice and fallback use Google Gemini. ") + "If the selected provider cannot generate speech, a text reply may appear in this voice channel chat. /mute stops your own input without disconnecting Sara; /leave ends the call. No audio is saved by this bot. /listen or /unmute also consents to private quality-audit text of direct calls to Sara for up to 7 days (no account IDs or audio, no ordinary conversation). Use /mute to stop both. /join alone does not opt you into the audit." }], allowedMentions: { parse: [] } });
           return;
         }
         await handle(name, member, text => interaction.editReply(text));
