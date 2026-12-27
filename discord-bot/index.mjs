@@ -4,6 +4,7 @@ import { config } from "dotenv";
 import { fileURLToPath } from "node:url";
 import { MIYU_TEXT_INSTRUCTION } from "./knowledge.mjs";
 import { createLogger } from "./logger.mjs";
+import { generateTextReply } from "./ai-text.mjs";
 
 config({ path: fileURLToPath(new URL("./.env", import.meta.url)) });
 import { ApplicationCommandOptionType, Client, Events, GatewayIntentBits, PermissionFlagsBits } from "discord.js";
@@ -182,26 +183,17 @@ client.on(Events.MessageCreate, async (message) => {
       await message.reply(await minecraftStatusReply());
       return;
     }
-    const contents = [...history.map((item) => ({
-      role: item.role === "model" ? "model" : "user",
-      parts: [{ text: item.text }],
-    })), { role: "user", parts: [{ text }] }];
-    const response = await fetch(geminiUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY },
-      body: JSON.stringify({
-        contents,
-        systemInstruction: { parts: [{ text: MIYU_TEXT_INSTRUCTION }] },
-        generationConfig: { maxOutputTokens: 1024, temperature: 0.7 },
-      }),
-      signal: AbortSignal.timeout(45000),
+    const provider = (process.env.AI_DEFAULT_PROVIDER || "gemini").toLowerCase();
+    const reply = await generateTextReply({
+      provider,
+      text,
+      history,
+      instruction: MIYU_TEXT_INSTRUCTION,
+      geminiApiKey: GEMINI_API_KEY,
+      openaiApiKey: process.env.OPENAI_API_KEY,
+      geminiModel: GEMINI_MODEL,
+      openaiModel: process.env.OPENAI_MODEL || "gpt-6.3-astra",
     });
-    if (!response.ok) {
-      const details = await response.text();
-      throw new Error(`Gemini API status ${response.status}: ${details.slice(0, 300)}`);
-    }
-    const data = await response.json();
-    const reply = (data.candidates?.[0]?.content?.parts ?? []).map((part) => part.text ?? "").join("");
     if (!reply.trim()) throw new Error("Empty Gemini reply.");
 
     const [first, ...rest] = chunks(reply.trim());
