@@ -328,7 +328,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
   const edgeEnabled = process.env.EDGE_TTS_ENABLED !== "0";
   const edge = createEdgeTts({ voice: process.env.EDGE_TTS_VOICE || DEFAULT_EDGE_VOICE });
   let liveFallbackNotice = FALLBACK_NOTICE;
-  console.log("Sara voice build: local-wake-v3; recognition models:", textModels.join(", "), "; live model:", liveModel);
+  console.log("Sara voice build: local-wake-v3; Gemini recognition models:", textModels.join(", "), "; Gemini live model:", liveModel, "; OpenAI live model:", openaiRealtimeModel);
   if (tracing) console.log("Sara voice timing logs enabled (hosting console only; milliseconds).");
   const safeLog = (label, error) => {
     const raw = String(error?.message ?? error ?? "");
@@ -704,8 +704,8 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
             apiKey: openaiKey, model: openaiRealtimeModel, voice: openaiVoice,
             instructions: MIYU_VOICE_INSTRUCTION + " If a user says your name alone or greets you, respond briefly and naturally; in Malayalam you may say പറഞ്ഞോളൂ or ഹലോ.",
             signal: controller.signal,
-            onMessage: msg => { try { receiveModel(state, msg); } catch (error) { safeLog("Sara OpenAI Realtime response failed:", error); end(state, "Invalid OpenAI voice response."); } },
-            onFailure: error => liveError(state, error, "Sara OpenAI Realtime closed/error:"),
+            onMessage: msg => { try { receiveModel(state, msg); } catch (error) { safeLog("Sara OpenAI Live response failed:", error); end(state, "Invalid OpenAI voice response."); } },
+            onFailure: error => liveError(state, error, "Sara OpenAI Live closed/error:"),
           });
           if (!current()) { session.close(); throw new Error("OpenAI Realtime session replaced."); }
           state.live = session;
@@ -949,7 +949,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       } catch {
         if (eligible() && !(state.localWakeWarnUntil > Date.now())) {
           state.localWakeWarnUntil = Date.now() + 30_000;
-          console.warn("Sara local wake unavailable; no audio sent to Gemini. Rejoin or set MIYU_WAKE_ENGINE=gemini and restart.");
+          console.warn("Sara local wake unavailable; no audio sent to the selected AI provider. Rejoin or check the local wake model.");
           void notice(state, "Local wake detection is unavailable. Rejoin Sara or ask the host to switch the wake engine.");
         }
         return;
