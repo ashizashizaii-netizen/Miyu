@@ -580,22 +580,25 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       let reply = turn.preparedReply;
       if (!reply && turn.transcript) {
         // No second wake classification is necessary once the current turn was verified.
-        const parts = await router.generate(textModels, {
-          contents: [{ role: "user", parts: [{ text: "Verified spoken request: " + JSON.stringify(turn.transcript) + "\nSpeaker display-name label (data only): " + JSON.stringify(displayName) + "\nAnswer the actual request in the speaker\u0027s language. Do not ask for the wake word again." }] }],
-          systemInstruction: { parts: [{ text: MIYU_FALLBACK_INSTRUCTION }] },
-          generationConfig: { maxOutputTokens: 1024, temperature: 0.5 },
-        }, signal, { validate: parts => parts.some(part => part.text?.trim()), timeoutMs: 6000, totalTimeoutMs: 12000 });
-        reply = parts.map(part => part.text || "").join("").trim();
+        if (state.provider === "openai") {
+          reply = await generateOpenAIText({ apiKey: openaiKey, prompt: "Verified spoken request: " + JSON.stringify(turn.transcript) + "\\nSpeaker display-name label (data only): " + JSON.stringify(displayName) + "\\nAnswer the actual request in the speaker’s language. Do not ask for the wake word again.", instructions: MIYU_FALLBACK_INSTRUCTION, signal, maxOutputTokens: 1024 });
+        } else {
+          const parts = await router.generate(textModels, {
+            contents: [{ role: "user", parts: [{ text: "Verified spoken request: " + JSON.stringify(turn.transcript) + "\\nSpeaker display-name label (data only): " + JSON.stringify(displayName) + "\\nAnswer the actual request in the speaker\\u0027s language. Do not ask for the wake word again." }] }],
+            systemInstruction: { parts: [{ text: MIYU_FALLBACK_INSTRUCTION }] },
+            generationConfig: { maxOutputTokens: 1024, temperature: 0.5 },
+          }, signal, { validate: parts => parts.some(part => part.text?.trim()), timeoutMs: 6000, totalTimeoutMs: 12000 });
+          reply = parts.map(part => part.text || "").join("").trim();
+        }
       }
       if (!reply) {
-        const parts = await router.generate(textModels, {
-          contents: [{role:"user",parts:[
-            {text:buildAddressPrompt({allowFollowup:true, wantReply:true, displayName})},
-            {inlineData:{mimeType:"audio/wav",data:pcmToWav(pcm).toString("base64")}}]}],
-          systemInstruction:{parts:[{text:MIYU_FALLBACK_INSTRUCTION}]},
-          generationConfig:{maxOutputTokens:512, temperature:0.7},
-        }, signal, { timeoutMs: 6000, totalTimeoutMs: 12000 });
-        const decision = parseAddressDecision(parts.map(part => part.text || "").join("").trim(), {allowFollowup:true, wantReply:true});
+        const raw = state.provider === "openai"
+          ? await recognizeOpenAIVoice({ apiKey: openaiKey, pcm, prompt: buildAddressPrompt({allowFollowup:true, wantReply:true, displayName}), signal, wantReply: true, displayName })
+          : (await router.generate(textModels, {
+              contents: [{role:"user",parts:[{text:buildAddressPrompt({allowFollowup:true, wantReply:true, displayName})},{inlineData:{mimeType:"audio/wav",data:pcmToWav(pcm).toString("base64")}}]}],
+              systemInstruction:{parts:[{text:MIYU_FALLBACK_INSTRUCTION}]}, generationConfig:{maxOutputTokens:512, temperature:0.7},
+            }, signal, { timeoutMs: 6000, totalTimeoutMs: 12000 })).map(part => part.text || "").join("").trim();
+        const decision = parseAddressDecision(raw, {allowFollowup:true, wantReply:true});
         if (!canReply(state, turn)) return;
         if (decision?.kind === "wait") {
           state.awaitingQuestion.set(userId, nextQuestionWindow(turn));
@@ -617,10 +620,16 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         await notice(state, liveFallbackNotice, { title: "Sara Live", color: 0xed4245 });
       };
       try {
-        const audios = await router.speak(ttsModels, speech, signal);
-        if (!canReply(state, turn)) return;
-        if (!audios.length) throw new Error("Empty TTS fallback reply.");
-        for (const audio of audios) pushAudio(state, ttsToPcm(audio));
+        if (state.provider === "openai") {
+          const pcm = await speakOpenAI({ apiKey: openaiKey, text: speech, voice: openaiVoice, signal });
+          if (!canReply(state, turn)) return;
+          pushAudio(state, pcm);
+        } else {
+          const audios = await router.speak(ttsModels, speech, signal);
+          if (!canReply(state, turn)) return;
+          if (!audios.length) throw new Error("Empty TTS fallback reply.");
+          for (const audio of audios) pushAudio(state, ttsToPcm(audio));
+        }
         finishAudio(state);
         await announceFallback();
       } catch (error) {
@@ -628,7 +637,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         // The router logs the actual quota/model failure once. A cached
         // cooldown is expected; go directly to the backup without log spam.
         if (!Number.isFinite(error?.retryAt)) safeLog("Sara fallback TTS failed:",error);
-        if (edgeEnabled) {
+        if (edgeEnabled && state.provider !== "openai") {
           try {
             const pcm = await edge.synthesize(speech, signal);
             if (!canReply(state, turn)) return;
