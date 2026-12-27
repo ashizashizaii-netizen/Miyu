@@ -183,9 +183,9 @@ export async function connectOpenAILive({ apiKey, model = process.env.OPENAI_LIV
         fail(new Error("OpenAI Live session closed by server."));
       }
     });
-    ws.once("error", error => {
+    ws.on("error", error => {
       clearTimeout(timeout); signal?.removeEventListener("abort", abort);
-      reject(error);
+      if (started) fail(error); else reject(error);
     });
     ws.once("close", (code, reason) => {
       clearTimeout(timeout); signal?.removeEventListener("abort", abort);
