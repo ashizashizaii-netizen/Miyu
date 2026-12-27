@@ -104,76 +104,121 @@ export async function speakOpenAI({ apiKey, text, voice = "marin", signal }) {
 
 // Adapter exposes the small subset of the Gemini Live session interface used by
 // Sara's existing turn scheduler, while all transport and generation stay on OpenAI.
-export async function connectOpenAIRealtime({ apiKey, model = DEFAULT_REALTIME_MODEL, voice = "marin", instructions, signal, onMessage, onFailure }) {
-  const ws = new WebSocket("wss://api.openai.com/v1/realtime?model=" + encodeURIComponent(model), {
-    headers: { Authorization: "Bearer " + apiKey, "OpenAI-Beta": "realtime=v1" },
-    handshakeTimeout: 10000,
+function resample16To24(pcm) {
+  const count = Math.floor(pcm.length / 2);
+  const outputCount = Math.floor(count * 1.5);
+  const output = Buffer.allocUnsafe(outputCount * 2);
+  for (let i = 0; i < outputCount; i++) {
+    const position = i * 2 / 3;
+    const left = Math.floor(position);
+    const right = Math.min(count - 1, left + 1);
+    const fraction = position - left;
+    const a = pcm.readInt16LE(left * 2);
+    const b = pcm.readInt16LE(right * 2);
+    output.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(a + (b - a) * fraction))), i * 2);
+  }
+  return output;
+}
+
+// GPT-Live server-to-server WebSocket. Audio is streamed as raw PCM16;
+// the model owns turn-taking and emits output_audio.delta events.
+export async function connectOpenAILive({ apiKey, model = process.env.OPENAI_LIVE_MODEL || "gpt-live-1.2", voice = "marin", instructions, signal, onMessage, onFailure }) {
+  const ws = new WebSocket("wss://api.openai.com/v1/live/sessions", {
+    headers: { Authorization: "Bearer " + apiKey },
+    handshakeTimeout: 12000,
     maxPayload: 8 * 1024 * 1024,
   });
-  let opened = false, closed = false, pending = [];
+  let started = false, closed = false, lastAudioAt = 0, finishTimer;
   const send = event => {
-    if (closed) throw new Error("OpenAI Realtime session is closed.");
-    const data = JSON.stringify(event);
-    if (opened && ws.readyState === WebSocket.OPEN) ws.send(data);
-    else pending.push(data);
+    if (closed || ws.readyState !== WebSocket.OPEN) throw new Error("OpenAI Live session is not connected.");
+    ws.send(JSON.stringify(event));
   };
-  const fail = error => { if (!closed) { closed = true; try { ws.close(); } catch {} onFailure?.(error instanceof Error ? error : new Error("OpenAI Realtime connection failed")); } };
+  const fail = error => {
+    if (closed) return;
+    closed = true;
+    clearTimeout(finishTimer);
+    try { ws.terminate(); } catch {}
+    onFailure?.(error instanceof Error ? error : new Error("OpenAI Live connection failed."));
+  };
   const ready = new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error("OpenAI Realtime connection timed out.")), 12000);
-    const abort = () => reject(signal.reason || new Error("OpenAI Realtime connection aborted."));
+    const timeout = setTimeout(() => reject(new Error("OpenAI Live session startup timed out.")), 15000);
+    const abort = () => reject(signal.reason || new Error("OpenAI Live session aborted."));
     signal?.addEventListener("abort", abort, { once: true });
-    ws.once("open", () => { opened = true; clearTimeout(timeout); signal?.removeEventListener("abort", abort); resolve(); });
-    ws.once("error", error => { clearTimeout(timeout); signal?.removeEventListener("abort", abort); reject(error); });
+    ws.once("open", () => {
+      ws.send(JSON.stringify({
+        type: "session.start",
+        event_id: "sara_session_start",
+        session: {
+          model,
+          instructions,
+          audio: { format: { type: "audio/pcm", rate: 24000 }, output: { voice } },
+        },
+      }));
+    });
+    ws.on("message", raw => {
+      let event;
+      try { event = JSON.parse(raw.toString()); } catch { return fail(new Error("Invalid OpenAI Live event.")); }
+      if (event.type === "error") {
+        const error = new Error(event.error?.message || "OpenAI Live API error.");
+        error.status = event.error?.code;
+        if (!started) { clearTimeout(timeout); signal?.removeEventListener("abort", abort); reject(error); }
+        else onMessage?.({ error });
+        return;
+      }
+      if (event.type === "session.started" && !started) {
+        started = true;
+        clearTimeout(timeout);
+        signal?.removeEventListener("abort", abort);
+        resolve();
+      } else if (event.type === "session.output_audio.delta") {
+        lastAudioAt = Date.now();
+        clearTimeout(finishTimer);
+        onMessage?.({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: "audio/pcm;rate=24000", data: event.delta } }] } } });
+        // GPT-Live does not emit a per-turn output-audio-done event. A quiet
+        // interval after the final delta closes this turn in Sara's player.
+        finishTimer = setTimeout(() => {
+          if (!closed && Date.now() - lastAudioAt >= 1100) onMessage?.({ serverContent: { turnComplete: true } });
+        }, 1150);
+        finishTimer.unref?.();
+      } else if (event.type === "session.closed" && !closed) {
+        fail(new Error("OpenAI Live session closed by server."));
+      }
+    });
+    ws.once("error", error => {
+      clearTimeout(timeout); signal?.removeEventListener("abort", abort);
+      reject(error);
+    });
     ws.once("close", (code, reason) => {
       clearTimeout(timeout); signal?.removeEventListener("abort", abort);
-      if (!opened) reject(new Error("OpenAI Realtime closed during connection: " + code + " " + reason.toString()));
-      else if (!closed) fail(new Error("OpenAI Realtime closed: " + code));
+      if (!started) reject(new Error("OpenAI Live closed before session.started: " + code + " " + reason.toString()));
+      else if (!closed) fail(new Error("OpenAI Live connection closed: " + code));
     });
-  });
-  ws.on("message", raw => {
-    let event;
-    try { event = JSON.parse(raw.toString()); } catch { return fail(new Error("Invalid OpenAI Realtime event.")); }
-    if (event.type === "error") {
-      const error = new Error(event.error?.message || "OpenAI Realtime API error.");
-      error.status = event.error?.code; return onMessage?.({ error });
-    }
-    if (event.type === "response.audio.delta") {
-      onMessage?.({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: "audio/pcm;rate=24000", data: event.delta } }] } } });
-    } else if (event.type === "response.done") {
-      const status = event.response?.status;
-      if (status && status !== "completed") return onMessage?.({ error: new Error("OpenAI Realtime response " + status) });
-      onMessage?.({ serverContent: { turnComplete: true } });
-    } else if (event.type === "input_audio_buffer.speech_started") {
-      onMessage?.({ serverContent: { interrupted: true } });
-    }
   });
   try {
     await ready;
-    send({ type: "session.update", session: {
-      modalities: ["audio", "text"],
-      instructions,
-      voice,
-      input_audio_format: "pcm16",
-      output_audio_format: "pcm16",
-      turn_detection: null,
-    } });
-    for (const item of pending.splice(0)) ws.send(item);
+    return {
+      sendOpenAIAudio(pcm) {
+        if (!started || closed) throw new Error("OpenAI Live session is not ready.");
+        const converted = resample16To24(pcm);
+        for (let offset = 0; offset < converted.length; offset += 4800) {
+          const chunk = converted.subarray(offset, Math.min(offset + 4800, converted.length));
+          if (chunk.length % 2) throw new Error("OpenAI Live audio chunk is not PCM16 aligned.");
+          send({ type: "session.input_audio.append", audio: chunk.toString("base64") });
+        }
+      },
+      close() {
+        if (closed) return;
+        clearTimeout(finishTimer);
+        try { send({ type: "session.close" }); } catch {}
+        closed = true;
+        const timer = setTimeout(() => { try { ws.terminate(); } catch {} }, 1200);
+        timer.unref?.();
+        try { ws.close(1000, "Sara voice session ended"); } catch {}
+      },
+    };
   } catch (error) {
-    closed = true; try { ws.terminate(); } catch {} throw error;
+    closed = true;
+    try { ws.terminate(); } catch {}
+    throw error;
   }
-  return {
-    sendRealtimeInput(input) {
-      if (input.audio?.data) send({ type: "input_audio_buffer.append", audio: input.audio.data });
-      if (input.activityEnd) {
-        send({ type: "input_audio_buffer.commit" });
-        send({ type: "response.create", response: { modalities: ["audio", "text"] } });
-      }
-    },
-    sendClientContent({ turns }) {
-      const text = (turns || []).flatMap(turn => turn.parts || []).map(part => part.text || "").join("\n");
-      send({ type: "conversation.item.create", item: { type: "message", role: "user", content: [{ type: "input_text", text }] } });
-      send({ type: "response.create", response: { modalities: ["audio", "text"] } });
-    },
-    close() { closed = true; try { ws.close(1000, "Sara voice session ended"); } catch {} },
-  };
 }
