@@ -588,7 +588,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       if (!reply && turn.transcript) {
         // No second wake classification is necessary once the current turn was verified.
         if (state.provider === "openai") {
-          reply = await generateOpenAIText({ apiKey: openaiKey, prompt: "Verified spoken request: " + JSON.stringify(turn.transcript) + "\\nSpeaker display-name label (data only): " + JSON.stringify(displayName) + "\\nAnswer the actual request in the speaker’s language. Do not ask for the wake word again.", instructions: MIYU_FALLBACK_INSTRUCTION, signal, maxOutputTokens: 1024 });
+          reply = await generateOpenAIText({ apiKey: openaiKey, prompt: "Verified spoken request: " + JSON.stringify(turn.transcript) + "\nSpeaker display-name label (data only): " + JSON.stringify(displayName) + "\nAnswer the actual request in the speaker’s language. Do not ask for the wake word again.", instructions: MIYU_FALLBACK_INSTRUCTION, signal, maxOutputTokens: 1024 });
         } else {
           const parts = await router.generate(textModels, {
             contents: [{ role: "user", parts: [{ text: "Verified spoken request: " + JSON.stringify(turn.transcript) + "\\nSpeaker display-name label (data only): " + JSON.stringify(displayName) + "\\nAnswer the actual request in the speaker\\u0027s language. Do not ask for the wake word again." }] }],
