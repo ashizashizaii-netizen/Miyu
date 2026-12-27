@@ -127,15 +127,16 @@ export async function connectOpenAILive({ apiKey, model = process.env.OPENAI_LIV
     handshakeTimeout: 12000,
     maxPayload: 8 * 1024 * 1024,
   });
-  let started = false, closed = false, lastAudioAt = 0, finishTimer;
+  let started = false, closed = false, closing = false, lastAudioAt = 0, finishTimer, closeTimer;
   const send = event => {
     if (closed || ws.readyState !== WebSocket.OPEN) throw new Error("OpenAI Live session is not connected.");
     ws.send(JSON.stringify(event));
   };
   const fail = error => {
-    if (closed) return;
+    if (closed || closing) return;
     closed = true;
     clearTimeout(finishTimer);
+    clearTimeout(closeTimer);
     try { ws.terminate(); } catch {}
     onFailure?.(error instanceof Error ? error : new Error("OpenAI Live connection failed."));
   };
@@ -179,8 +180,13 @@ export async function connectOpenAILive({ apiKey, model = process.env.OPENAI_LIV
           if (!closed && Date.now() - lastAudioAt >= 1100) onMessage?.({ serverContent: { turnComplete: true } });
         }, 1150);
         finishTimer.unref?.();
-      } else if (event.type === "session.closed" && !closed) {
-        fail(new Error("OpenAI Live session closed by server."));
+      } else if (event.type === "session.closed") {
+        clearTimeout(closeTimer);
+        clearTimeout(finishTimer);
+        if (closing) {
+          closed = true;
+          try { ws.close(1000, "OpenAI Live session finalized"); } catch {}
+        } else if (!closed) fail(new Error("OpenAI Live session closed by server."));
       }
     });
     ws.on("error", error => {
@@ -206,13 +212,15 @@ export async function connectOpenAILive({ apiKey, model = process.env.OPENAI_LIV
         }
       },
       close() {
-        if (closed) return;
+        if (closed || closing) return;
         clearTimeout(finishTimer);
+        closing = true;
         try { send({ type: "session.close" }); } catch {}
-        closed = true;
-        const timer = setTimeout(() => { try { ws.terminate(); } catch {} }, 1200);
-        timer.unref?.();
-        try { ws.close(1000, "Sara voice session ended"); } catch {}
+        closeTimer = setTimeout(() => {
+          closed = true;
+          try { ws.terminate(); } catch {}
+        }, 15000);
+        closeTimer.unref?.();
       },
     };
   } catch (error) {
