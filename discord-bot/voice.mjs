@@ -22,7 +22,7 @@ import { createLocalWake, shouldSendWakeAudio, wakeEngine } from "./local-wake.m
 import { parseAddressDecision, buildAddressPrompt, followupAllowed, nextQuestionWindow, extendQuestionWindow, chooseWakeChecks, FALLBACK_SILENCE_MS, staleVoiceTurn, replacePendingWakeChecks, unnecessaryLocalNegative, MAX_PENDING_REPLY_AGE_MS } from "./voice-recognition.mjs";
 import { openLiveAttempt, isIdleLiveClose } from "./voice-live-session.mjs";
 import { createCueCache, generateLiveCue, shouldPlayCue, CUE_DELAY_MS } from "./voice-cue.mjs";
-import { connectOpenAIRealtime, recognizeOpenAIVoice, generateOpenAIText, speakOpenAI } from "./openai-voice.mjs";
+import { connectOpenAILive, recognizeOpenAIVoice, generateOpenAIText, speakOpenAI } from "./openai-voice.mjs";
 export { isLiveQuotaError } from "./gemini-voice-router.mjs";
 
 const VOICES = ["Kore", "Aoede", "Leda", "Zephyr", "Despina", "Callirrhoe", "Laomedeia"];
@@ -286,7 +286,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
   const audit = createVoiceAudit({ onError: () => console.warn("Sara private voice audit storage unavailable") });
   const liveKey = process.env.GEMINI_LIVE_API_KEY || apiKey;
   const openaiKey = process.env.OPENAI_API_KEY;
-  const openaiRealtimeModel = process.env.OPENAI_REALTIME_MODEL || "gpt-realtime";
+  const openaiRealtimeModel = process.env.OPENAI_LIVE_MODEL || "gpt-live-1.2";
   const openaiVoice = process.env.OPENAI_VOICE || "marin";
   const backupKey = process.env.GEMINI_API_KEY_2;
   const cueEnabled = process.env.MIYU_VOICE_CUE !== "0";
@@ -700,7 +700,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         state.liveAttemptAbort = controller;
         const current = () => !state.closed && state.mode === "live" && state.liveToken === token;
         try {
-          const session = await connectOpenAIRealtime({
+          const session = await connectOpenAILive({
             apiKey: openaiKey, model: openaiRealtimeModel, voice: openaiVoice,
             instructions: MIYU_VOICE_INSTRUCTION + " If a user says your name alone or greets you, respond briefly and naturally; in Malayalam you may say പറഞ്ഞോളൂ or ഹലോ.",
             signal: controller.signal,
