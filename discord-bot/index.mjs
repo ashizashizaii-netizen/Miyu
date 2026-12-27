@@ -22,7 +22,7 @@ const providerByGuild = new Map();
 try { const saved = JSON.parse(await readFile(PROVIDER_FILE, "utf8")); for (const [id, p] of Object.entries(saved)) if (["gemini-primary","gemini-secondary","openai"].includes(p)) providerByGuild.set(id,p); } catch (e) { if (e.code !== "ENOENT") console.warn("AI settings load failed."); }
 async function saveProviders(){const t=PROVIDER_FILE+".tmp";await writeFile(t,JSON.stringify(Object.fromEntries(providerByGuild)),{mode:0o600});await rename(t,PROVIDER_FILE);}
 function availableProviders(){return [...(GEMINI_API_KEY?[{id:"gemini-primary",label:"Gemini Primary"}]:[]),...(process.env.GEMINI_API_KEY_2?[{id:"gemini-secondary",label:"Gemini Secondary"}]:[]),...(OPENAI_API_KEY?[{id:"openai",label:"OpenAI"}]:[])];}
-function providerPanel(g){const a=availableProviders(),s=providerByGuild.get(g)||"gemini-primary";return {content:"**Sara AI Provider Settings**\nChoose the provider for this server.\nCurrent: **"+(a.find(x=>x.id===s)?.label||"Gemini Primary")+"**",components:a.map(x=>({type:1,components:[{type:2,style:x.id===s?3:2,label:x.label,custom_id:"ai-provider:"+x.id}]})),allowedMentions:{parse:[]}};}
+function providerPanel(g){const a=availableProviders(),s=providerByGuild.get(g)||(a[0]?.id||"gemini-primary");return {content:"**Sara AI Provider Settings**\nChoose the provider for this server.\nCurrent: **"+(a.find(x=>x.id===s)?.label||"Gemini Primary")+"**",components:a.map(x=>({type:1,components:[{type:2,style:x.id===s?3:2,label:x.label,custom_id:"ai-provider:"+x.id}]})),allowedMentions:{parse:[]}};}
 const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_MODEL)}:generateContent`;
 
 const client = new Client({
