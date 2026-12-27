@@ -1047,8 +1047,8 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         if (error?.code === "INVALID_RESPONSE") return; // one bad recording must not silence later callers
         if (!(state.wakeUnavailableUntil > Date.now())) {
           state.wakeUnavailableUntil = Date.now() + 10_000; // warning throttle only; router handles model/key cooldown
-          const httpStatus = error?.status || String(error?.message ?? "").match(/Gemini REST (\d{3})/i)?.[1];
-          const reason = httpStatus ? "Gemini HTTP " + httpStatus : error?.name === "TimeoutError" ? "Recognition timed out" : "Recognition request failed";
+          const httpStatus = error?.status || String(error?.message ?? "").match(/(?:Gemini REST|OpenAI [^ ]+ HTTP) (\d{3})/i)?.[1];
+          const reason = httpStatus ? (state.provider === "openai" ? "OpenAI HTTP " : "Gemini HTTP ") + httpStatus : error?.name === "TimeoutError" ? "Recognition timed out" : "Recognition request failed";
           void logger.warn("Sara wake-word check unavailable", reason + ". Recognition failed for this turn.");
         }
       }
