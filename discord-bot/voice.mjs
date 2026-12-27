@@ -240,6 +240,8 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
   }
   let configuredGuildId;
   let liveRetryAt = 0;
+  let openaiLiveRetryAt = 0;
+  const providerRetryAt = state => state.provider === "openai" ? openaiLiveRetryAt : liveRetryAt;
   let traceId = 0;
   const tracing = process.env.MIYU_VOICE_TRACE !== "0";
   // Strictly metadata only: never log raw audio, transcript, name, user ID or key.
@@ -709,6 +711,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
           });
           if (!current()) { session.close(); throw new Error("OpenAI Realtime session replaced."); }
           state.live = session;
+          openaiLiveRetryAt = 0;
           state.liveActiveKey = "openai";
           state.sayFallbackNotice = false;
           trace("live-connected", null, "provider=openai model=" + openaiRealtimeModel);
@@ -776,7 +779,8 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     if (state.closed || state.mode === "fallback") return;
     const quota = isLiveQuotaError(error);
     const now = Date.now();
-    liveRetryAt = quota ? Math.max(quotaRetryAt(error, now), now + LIVE_QUOTA_RETRY_MS) : now + LIVE_RETRY_MS;
+    const retryAt = quota ? Math.max(quotaRetryAt(error, now), now + LIVE_QUOTA_RETRY_MS) : now + LIVE_RETRY_MS;
+    if (state.provider === "openai") openaiLiveRetryAt = retryAt; else liveRetryAt = retryAt;
     liveFallbackNotice = quota ? FALLBACK_NOTICE : LIVE_UNAVAILABLE_NOTICE;
     state.mode = "fallback";
     void logger.warn((state.provider === "openai" ? "OpenAI Live" : "Gemini Live") + (quota ? " quota reached" : " unavailable"), state.provider === "openai" ? "Switched to OpenAI transcription, text and speech fallback." : "Switched to Gemini audio/text and TTS fallback.");
@@ -912,7 +916,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
 
   async function evaluateWakeCheck(state, check) {
     const turn = check.turn;
-    const fallback = state.mode === "fallback" && Date.now() < liveRetryAt;
+    const fallback = state.mode === "fallback" && Date.now() < providerRetryAt(state);
     const name = fallback ? speakerName(state.voiceChannel, turn.userId) : "";
     const waiting = state.awaitingQuestion.get(turn.userId);
     const allowFollowup = followupAllowed(waiting, turn);
@@ -1146,7 +1150,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       turn.minecraftReply = turn.preparedReply;
     }
     if (!canReply(state, turn)) return;
-    if (state.mode === "fallback" && Date.now() < liveRetryAt) {
+    if (state.mode === "fallback" && Date.now() < providerRetryAt(state)) {
       void fallbackReply(state, turn);
       return;
     }
@@ -1366,7 +1370,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
           if (state.closed) return;
         }
       }
-      if (Date.now() < liveRetryAt) {
+      if (Date.now() < providerRetryAt(state)) {
         state.mode = "fallback";
         state.sayFallbackNotice = true;
         console.log("Sara voice started in fallback mode (" + provider + " Live cooldown)");
