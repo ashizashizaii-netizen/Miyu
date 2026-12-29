@@ -350,28 +350,28 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     const stopped = state.closed;
     const checks = [...(state.wakeChecks ?? [])];
     const activeCheck = checks.find(check => check.active) ?? checks[0];
-    const status = stopped ? "Disconnected" : state.phase === "playing" ? "Speaking..." :
-      state.phase === "waiting" ? "Thinking..." : state.captures.size ? "Listening..." :
-      activeCheck?.stage ?? (state.pendingTurns.length ? "Wake detected" :
-      state.wakeUnavailableUntil > Date.now() ? "Wake check unavailable" :
-      state.consented.size ? "Ready · say Sara" : "Muted · connected");
+    const status = stopped ? "DISCONNECTED" : state.phase === "playing" ? "SPEAKING" :
+      state.phase === "waiting" ? "THINKING" :
+      activeCheck?.stage ?? (state.captures.size ? "LISTENING" :
+      state.pendingTurns.length ? "WAKE DETECTED" :
+      state.wakeUnavailableUntil > Date.now() ? "WAKE DETECTION UNAVAILABLE" :
+      state.consented.size ? "LISTENING" : "MUTED");
     const details = {
-      "Disconnected": "This session has ended. Use /join to reconnect.",
-      "Speaking...": "Sara is replying in the voice channel.",
-      "Thinking...": "Sara is preparing your response.",
-      "Listening...": "Sara is receiving voice input.",
-      "Checking wake word": "Checking locally for the name Sara.",
-      "Verifying Sara call": "Wake word detected · verifying the call.",
-      "Recognizing voice": "Processing the voice request.",
-      "Wake detected": "Sara is preparing your turn.",
-      "Wake check unavailable": "Voice detection is temporarily unavailable.",
-      "Ready · say Sara": "Say Sara when you want to speak.",
-      "Muted · connected": "Voice input is paused for this session.",
+      "DISCONNECTED": "Voice session ended. Use /join to reconnect.",
+      "SPEAKING": "Playing Sara's spoken response in the voice channel.",
+      "THINKING": "Generating the response. New speaker turns are queued.",
+      "LISTENING": "Voice activity capture is active. Waiting for a wake word.",
+      "CHECKING WAKE WORD": "Checking the captured speech locally for 'Sara'.",
+      "SARA DETECTED": "Local wake-word model detected 'Sara'.",
+      "RECOGNIZING VOICE": "Transcribing and classifying the request.",
+      "WAKE DETECTED": "Wake word accepted. Preparing the request.",
+      "WAKE DETECTION UNAVAILABLE": "Local wake detection is temporarily unavailable.",
+      "MUTED": "Microphone input is disabled for this session.",
     };
-    const statusColor = stopped ? 0x656575 : status === "Speaking..." ? 0x8b5cf6 :
-      status === "Thinking..." || status === "Recognizing voice" ? 0x5865f2 :
-      status === "Listening..." || status === "Verifying Sara call" ? 0x3498db :
-      status === "Wake check unavailable" ? 0xe67e22 : 0x8b5cf6;
+    const statusColor = stopped ? 0x656575 : status === "SPEAKING" ? 0x8b5cf6 :
+      status === "THINKING" || status === "RECOGNIZING VOICE" ? 0x5865f2 :
+      status === "LISTENING" || status === "SARA DETECTED" ? 0x3498db :
+      status === "WAKE DETECTION UNAVAILABLE" ? 0xe67e22 : 0x8b5cf6;
     const avatar = client.user?.displayAvatarURL({ extension: "png", size: 128 });
     const button = (name, label, style, emoji) => ({
       type: 2, custom_id: PANEL_PREFIX + state.panelId + ":" + name,
@@ -380,8 +380,8 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     return {
       embeds: [{
         author: { name: "SARA AI" },
-        title: "Live Voice Monitor",
-        description: "## " + (stopped ? "⚫ " : status === "Speaking..." ? "🟣 " : status === "Thinking..." || status === "Recognizing voice" ? "🔵 " : status === "Listening..." || status === "Verifying Sara call" ? "🟦 " : "◉ ") + status + "\n" + (details[status] ?? "Sara voice activity is updating.") ,
+        title: "LIVE VOICE ACTIVITY",
+        description: "## " + (stopped ? "⚫ " : status === "SPEAKING" ? "🟣 " : status === "THINKING" || status === "RECOGNIZING VOICE" ? "🔵 " : "🟦 ") + status + "\n" + (details[status] ?? "Voice pipeline is processing the current event."),
         color: statusColor,
         ...(avatar ? { thumbnail: { url: avatar } } : {}),
         fields: [
@@ -967,7 +967,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
             logWakeResult(turn, result, { streaming, awaitMs: performance.now() - started });
             localMatch = result.detected;
             if (result.detected) {
-              check.stage = "Verifying Sara call";
+              check.stage = "SARA DETECTED";
               refreshPanel(state);
             }
             return result.detected;
@@ -994,7 +994,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       recognitionStarted = Date.now();
       if (turn.timing) turn.timing.recognitionStartAt = performance.now();
       trace("recognition-start", turn.id, "mode=" + state.mode + " wakeEngine=" + wakeMode + " followup=" + allowFollowup + " queueMs=" + (recognitionStarted-turn.finishedAt));
-      check.stage = "Recognizing voice";
+      check.stage = "RECOGNIZING VOICE";
       refreshPanel(state);
       let rawDecision;
       if (state.provider === "openai") {
