@@ -348,10 +348,30 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
 
   function panelPayload(state) {
     const stopped = state.closed;
-    const status = stopped ? "Disconnected" : state.phase === "playing" ? "Speaking" :
-      state.captures.size ? "Listening" : state.phase === "waiting" ? "Thinking" :
-      state.wakeChecks?.size ? "Checking name" : state.wakeUnavailableUntil > Date.now() ? "Wake check unavailable" :
-      state.consented.size ? "Say Sara to talk" : "Muted · connected";
+    const checks = [...(state.wakeChecks ?? [])];
+    const activeCheck = checks.find(check => check.active) ?? checks[0];
+    const status = stopped ? "Disconnected" : state.phase === "playing" ? "Speaking..." :
+      state.phase === "waiting" ? "Thinking..." : state.captures.size ? "Listening..." :
+      activeCheck?.stage ?? (state.pendingTurns.length ? "Wake detected" :
+      state.wakeUnavailableUntil > Date.now() ? "Wake check unavailable" :
+      state.consented.size ? "Ready · say Sara" : "Muted · connected");
+    const details = {
+      "Disconnected": "This session has ended. Use /join to reconnect.",
+      "Speaking...": "Sara is replying in the voice channel.",
+      "Thinking...": "Sara is preparing your response.",
+      "Listening...": "Sara is receiving voice input.",
+      "Checking wake word": "Checking locally for the name Sara.",
+      "Verifying Sara call": "Wake word detected · verifying the call.",
+      "Recognizing voice": "Processing the voice request.",
+      "Wake detected": "Sara is preparing your turn.",
+      "Wake check unavailable": "Voice detection is temporarily unavailable.",
+      "Ready · say Sara": "Say Sara when you want to speak.",
+      "Muted · connected": "Voice input is paused for this session.",
+    };
+    const statusColor = stopped ? 0x656575 : status === "Speaking..." ? 0x8b5cf6 :
+      status === "Thinking..." || status === "Recognizing voice" ? 0x5865f2 :
+      status === "Listening..." || status === "Verifying Sara call" ? 0x3498db :
+      status === "Wake check unavailable" ? 0xe67e22 : 0x8b5cf6;
     const avatar = client.user?.displayAvatarURL({ extension: "png", size: 128 });
     const button = (name, label, style, emoji) => ({
       type: 2, custom_id: PANEL_PREFIX + state.panelId + ":" + name,
@@ -360,13 +380,12 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     return {
       embeds: [{
         author: { name: "SARA AI" },
-        title: "Voice Control",
-        description: stopped ? "This session has ended. Use `/join` to reconnect." :
-          (wakeMode === "local" ? "Anyone in this voice channel can say **Sara** hands-free. Audio is checked locally for the wake word; only possible calls are sent to Google Gemini. Use `/mute` to opt out. " : "Say **Sara** hands-free after using `/listen` once per session. `/mute` stops listening. ") + "Read **Privacy** for details.",
-        color: stopped ? 0x656575 : 0x8b5cf6,
+        title: "Live Voice Monitor",
+        description: "## " + (stopped ? "⚫ " : status === "Speaking..." ? "🟣 " : status === "Thinking..." || status === "Recognizing voice" ? "🔵 " : status === "Listening..." || status === "Verifying Sara call" ? "🟦 " : "◉ ") + status + "\n" + (details[status] ?? "Sara voice activity is updating.") ,
+        color: statusColor,
         ...(avatar ? { thumbnail: { url: avatar } } : {}),
         fields: [
-          { name: "Session", value: status, inline: true },
+          { name: "Connection", value: stopped ? "Disconnected" : "Connected", inline: true },
           { name: "Listeners", value: String(state.consented.size), inline: true },
         ],
       }],
@@ -869,7 +888,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     for (const old of wakeMode === "local" ? [] : replacePendingWakeChecks(state.wakeChecks, turn)) {
       trace("recognition-skipped", old.id, "superseded by newer pending capture");
     }
-    const check = { turn, abort: new AbortController(), active: false };
+    const check = { turn, abort: new AbortController(), active: false, stage: "Checking wake word" };
     state.wakeChecks.add(check);
     if (turn.localWake) {
       void turn.localWake.result.then(result => {
@@ -947,6 +966,10 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
             }
             logWakeResult(turn, result, { streaming, awaitMs: performance.now() - started });
             localMatch = result.detected;
+            if (result.detected) {
+              check.stage = "Verifying Sara call";
+              refreshPanel(state);
+            }
             return result.detected;
           },
         });
@@ -971,6 +994,8 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       recognitionStarted = Date.now();
       if (turn.timing) turn.timing.recognitionStartAt = performance.now();
       trace("recognition-start", turn.id, "mode=" + state.mode + " wakeEngine=" + wakeMode + " followup=" + allowFollowup + " queueMs=" + (recognitionStarted-turn.finishedAt));
+      check.stage = "Recognizing voice";
+      refreshPanel(state);
       let rawDecision;
       if (state.provider === "openai") {
         rawDecision = await recognizeOpenAIVoice({
