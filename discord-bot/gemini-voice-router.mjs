@@ -46,8 +46,7 @@ export function geminiTtsAudio(data) {
 }
 
 export function createGeminiVoiceRouter({ apiKey, backupApiKey = process.env.GEMINI_API_KEY_2, thirdApiKey = process.env.GEMINI_API_KEY_3, fetchImpl = fetch, now = Date.now, onUnavailable = () => {}, onKeySwitch = () => {} }) {
-  const keys = [...new Set([apiKey, backupApiKey, thirdApiKey].filter(Boolean))];
-  const keyName = index => ["primary", "secondary", "third"][index] || "third";
+  const keys = [...new Map([[apiKey, "primary"], [backupApiKey, "secondary"], [thirdApiKey, "third"]].filter(([key]) => key).map(([key, name]) => [key, { key, name }])).values()];
   const keyCooldowns = new Map();
   const cooldowns = new Map();
   let lastSuccessfulKey = -1;
@@ -80,7 +79,8 @@ export function createGeminiVoiceRouter({ apiKey, backupApiKey = process.env.GEM
   }
   async function request(model, path, body, signal, timeoutMs = 45_000) {
     let lastQuotaError, earliestRetry = Infinity;
-    for (const [index, key] of keys.entries()) {
+    for (const [index, keyEntry] of keys.entries()) {
+      const { key, name: activeKeyName } = keyEntry;
       signal?.throwIfAborted();
       const cooldownKey = JSON.stringify([index, model]);
       const blockedUntil = keyCooldowns.get(cooldownKey) || 0;
@@ -91,7 +91,7 @@ export function createGeminiVoiceRouter({ apiKey, backupApiKey = process.env.GEM
         if (index !== lastSuccessfulKey) {
           const previous = lastSuccessfulKey;
           lastSuccessfulKey = index;
-          try { onKeySwitch({ from: previous < 0 ? "none" : keyName(previous), to: keyName(index) }); } catch {}
+          try { onKeySwitch({ from: previous < 0 ? "none" : keys[previous]?.name || "primary", to: activeKeyName }); } catch {}
         }
         return result;
       } catch (error) {
