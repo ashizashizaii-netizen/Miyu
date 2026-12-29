@@ -1054,11 +1054,8 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         if (fallback) turn.preparedReply = decision.reply;
         turn.transcript = decision.transcript;
       }
-      // Ordinary speech must not interrupt the bot. Only a confirmed wake word
-      // from the person being answered can cancel that person's older reply.
-      if (state.lastInput?.userId === turn.userId && state.lastInput.startedAt <= turn.startedAt) {
-        interruptOwnReply(state, turn.userId);
-      }
+      // Never cut off an answer already being spoken. New verified turns stay
+      // queued and are drained after the current reply reaches ready().
       state.pendingTurns.push(turn);
       resetIdle(state);
       drainTurns(state);
