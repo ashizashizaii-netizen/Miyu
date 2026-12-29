@@ -45,11 +45,12 @@ export function geminiTtsAudio(data) {
     .map(part => ({ data: part.data, mimeType: part.mime_type || "audio/wav" }));
 }
 
-export function createGeminiVoiceRouter({ apiKey, backupApiKey = process.env.GEMINI_API_KEY_2, fetchImpl = fetch, now = Date.now, onUnavailable = () => {}, onKeySwitch = () => {} }) {
-  const keys = [...new Set([apiKey, backupApiKey].filter(Boolean))];
+export function createGeminiVoiceRouter({ apiKey, backupApiKey = process.env.GEMINI_API_KEY_2, thirdApiKey = process.env.GEMINI_API_KEY_3, fetchImpl = fetch, now = Date.now, onUnavailable = () => {}, onKeySwitch = () => {} }) {
+  const keys = [...new Set([apiKey, backupApiKey, thirdApiKey].filter(Boolean))];
+  const keyName = index => ["primary", "secondary", "third"][index] || "third";
   const keyCooldowns = new Map();
   const cooldowns = new Map();
-  let lastSuccessfulKey = 0;
+  let lastSuccessfulKey = -1;
   async function requestWithKey(key, model, path, body, signal, timeoutMs = 45_000) {
     const response = await fetchImpl("https://generativelanguage.googleapis.com/v1beta/" + path, {
       method: "POST",
@@ -90,7 +91,7 @@ export function createGeminiVoiceRouter({ apiKey, backupApiKey = process.env.GEM
         if (index !== lastSuccessfulKey) {
           const previous = lastSuccessfulKey;
           lastSuccessfulKey = index;
-          try { onKeySwitch({ from: previous === 0 ? "primary" : "secondary", to: index === 0 ? "primary" : "secondary", stage: path.includes("interactions") ? "TTS" : "recognition/text", reason: index === 0 ? "Primary key usable for this model" : "Primary key quota/cooldown" }); } catch {}
+          try { onKeySwitch({ from: previous < 0 ? "none" : keyName(previous), to: keyName(index) }); } catch {}
         }
         return result;
       } catch (error) {
