@@ -323,8 +323,13 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
           );
         }
         if (switchLogMessage) {
-          switchLogMessage = await switchLogMessage.edit({ content, allowedMentions: { parse: [] } });
-        } else {
+          try {
+            switchLogMessage = await switchLogMessage.edit({ content, allowedMentions: { parse: [] } });
+          } catch {
+            switchLogMessage = undefined;
+          }
+        }
+        if (!switchLogMessage) {
           switchLogMessage = await channel.send({ content, allowedMentions: { parse: [] } });
         }
       } catch { console.warn("Sara key switch log update failed (check channel permissions)."); }
