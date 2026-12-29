@@ -14,7 +14,7 @@ function sound(ms = 300) {
 test("cue permits only a verified, delayed pending reply and cannot repeat", () => {
   const turn = { userId: "a" };
   const state = { lastInput: turn, phase: "waiting", cueAudio: sound(), consented: new Set(["a"]), captures: new Map() };
-  assert.equal(CUE_DELAY_MS, 1500);
+  assert.equal(CUE_DELAY_MS, 250);
   assert.equal(shouldPlayCue(state, turn), true);
   for (const change of [{ closed: true }, { phase: "playing" }, { replyBytes: 2 }, { consented: new Set() }, { captures: new Map([["a", {}]]) }, { cueAudio: undefined }, { lastInput: {} }]) {
     assert.equal(shouldPlayCue({ ...state, ...change }, turn), false);
