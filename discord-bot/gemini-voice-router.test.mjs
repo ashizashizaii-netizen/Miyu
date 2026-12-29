@@ -119,3 +119,20 @@ test("model-specific primary key quota switches key without blocking another mod
   assert.deepEqual(calls.map(x=>x[1]),["one","two","one"]);
   assert.deepEqual(switches.map(x=>x.to),["secondary","primary"]);
 });
+
+test("third Gemini key is used after primary and secondary quotas and reports its slot", async () => {
+  const calls = [], switches = [];
+  const router = createGeminiVoiceRouter({
+    apiKey: "one", backupApiKey: "two", thirdApiKey: "three",
+    onKeySwitch: event => switches.push(event),
+    fetchImpl: async (_url, { headers }) => {
+      calls.push(headers["x-goog-api-key"]);
+      return headers["x-goog-api-key"] === "three"
+        ? ok({ candidates: [{ content: { parts: [{ text: "ok" }] } }] })
+        : failure(429);
+    },
+  });
+  assert.equal((await router.generate(["a"], {}))[0].text, "ok");
+  assert.deepEqual(calls, ["one", "two", "three"]);
+  assert.deepEqual(switches, [{ from: "none", to: "third" }]);
+});
