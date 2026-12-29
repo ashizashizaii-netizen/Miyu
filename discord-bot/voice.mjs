@@ -888,7 +888,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     for (const old of wakeMode === "local" ? [] : replacePendingWakeChecks(state.wakeChecks, turn)) {
       trace("recognition-skipped", old.id, "superseded by newer pending capture");
     }
-    const check = { turn, abort: new AbortController(), active: false, stage: "Checking wake word" };
+    const check = { turn, abort: new AbortController(), active: false, stage: "CHECKING WAKE WORD" };
     state.wakeChecks.add(check);
     if (turn.localWake) {
       void turn.localWake.result.then(result => {
