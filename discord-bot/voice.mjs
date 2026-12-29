@@ -309,8 +309,8 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
   const sendSwitchLog = ({ to }) => {
     const runningKey = String(to || "").toUpperCase();
     if (!["PRIMARY", "SECONDARY", "THIRD"].includes(runningKey) ||
-        !/^\\d{17,20}$/.test(switchLogChannelId || "")) return;
-    const content = "```\\nRUNNING KEY: " + runningKey + "\\n```";
+        !/^\d{17,20}$/.test(switchLogChannelId || "")) return;
+    const content = "```\nRUNNING KEY: " + runningKey + "\n```";
     switchLogQueue = switchLogQueue.then(async () => {
       try {
         const channel = await client.channels.fetch(switchLogChannelId);
@@ -319,7 +319,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
           const recent = await channel.messages.fetch({ limit: 50 }).catch(() => null);
           switchLogMessage = recent?.find(message =>
             message.author?.id === client.user?.id &&
-            /^```\\nRUNNING KEY: (PRIMARY|SECONDARY|THIRD)\\n```$/.test(message.content)
+            /^```\nRUNNING KEY: (PRIMARY|SECONDARY|THIRD)\n```$/.test(message.content)
           );
         }
         if (switchLogMessage) {
@@ -760,9 +760,9 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       const modelName = liveModel.replace(/^models\//, "");
       console.log("Sara connecting to Gemini Live:", modelName);
       let lastError;
-      const liveKeys = [...new Set([liveKey, backupKey, thirdKey].filter(Boolean))];
-      const keyNames = ["primary", "secondary", "third"];
-      for (const [keyIndex, key] of liveKeys.entries()) {
+      const liveKeys = [...new Map([[liveKey, "primary"], [backupKey, "secondary"], [thirdKey, "third"]].filter(([key]) => key).map(([key, name]) => [key, { key, name }])).values()];
+      for (const [keyIndex, keyEntry] of liveKeys.entries()) {
+        const { key, name: activeKeyName } = keyEntry;
         if (state.closed || state.mode !== "live") throw new Error("Voice session closed");
         const token = {};
         const controller = new AbortController();
@@ -791,7 +791,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
           });
           if (!current()) { try { session.close(); } catch {} throw new Error("Live session replaced"); }
           state.live = session;
-          const activeKey = keyNames[keyIndex] || "third";
+          const activeKey = activeKeyName;
           if (state.liveActiveKey !== activeKey) sendSwitchLog({ from: state.liveActiveKey || "none", to: activeKey });
           state.liveActiveKey = activeKey;
           state.sayFallbackNotice = false;
