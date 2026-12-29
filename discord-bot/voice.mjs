@@ -291,6 +291,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
   const openaiRealtimeModel = process.env.OPENAI_LIVE_MODEL || "gpt-live-1.2";
   const openaiVoice = process.env.OPENAI_VOICE || "marin";
   const backupKey = process.env.GEMINI_API_KEY_2;
+  const thirdKey = process.env.GEMINI_API_KEY_3;
   const cueEnabled = process.env.MIYU_VOICE_CUE !== "0";
   const getCue = createCueCache({
     generate: options => generateLiveCue({ ...options, apiKey: liveKey }),
@@ -303,15 +304,31 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
     log: status => trace("repeat-cue-cache", null, status),
   });
   const switchLogChannelId = process.env.DISCORD_KEY_SWITCH_LOG_CHANNEL_ID;
-  const sendSwitchLog = ({ from, to, stage, reason }) => {
-    if (!/^\d{17,20}$/.test(switchLogChannelId || "")) return;
-    const content = `AI provider/key switch: ${from} -> ${to}\nService: ${stage}\nReason: ${reason}\nTime: ${new Date().toISOString()}`;
-    void (async () => {
+  let switchLogMessage;
+  let switchLogQueue = Promise.resolve();
+  const sendSwitchLog = ({ to }) => {
+    const runningKey = String(to || "").toUpperCase();
+    if (!["PRIMARY", "SECONDARY", "THIRD"].includes(runningKey) ||
+        !/^\\d{17,20}$/.test(switchLogChannelId || "")) return;
+    const content = "```\\nRUNNING KEY: " + runningKey + "\\n```";
+    switchLogQueue = switchLogQueue.then(async () => {
       try {
         const channel = await client.channels.fetch(switchLogChannelId);
-        if (channel?.isTextBased() && typeof channel.send === "function") await channel.send({ content, allowedMentions: { parse: [] } });
-      } catch { console.warn("Sara key switch log delivery failed (check channel permissions)."); }
-    })();
+        if (!channel?.isTextBased() || typeof channel.send !== "function") return;
+        if (!switchLogMessage && channel.messages?.fetch) {
+          const recent = await channel.messages.fetch({ limit: 50 }).catch(() => null);
+          switchLogMessage = recent?.find(message =>
+            message.author?.id === client.user?.id &&
+            /^```\\nRUNNING KEY: (PRIMARY|SECONDARY|THIRD)\\n```$/.test(message.content)
+          );
+        }
+        if (switchLogMessage) {
+          switchLogMessage = await switchLogMessage.edit({ content, allowedMentions: { parse: [] } });
+        } else {
+          switchLogMessage = await channel.send({ content, allowedMentions: { parse: [] } });
+        }
+      } catch { console.warn("Sara key switch log update failed (check channel permissions)."); }
+    });
   };
   const textModels = modelList(process.env.GEMINI_VOICE_TEXT_MODEL || process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
     process.env.GEMINI_VOICE_BACKUP_MODEL || "gemini-3.1-flash-lite");
@@ -320,6 +337,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
   const router = createGeminiVoiceRouter({
     apiKey,
     backupApiKey: backupKey,
+    thirdApiKey: thirdKey,
     onKeySwitch: sendSwitchLog,
     onUnavailable(stage, model, status) {
       const reason = typeof status === "number" ? "HTTP " + status : String(status);
@@ -742,7 +760,9 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
       const modelName = liveModel.replace(/^models\//, "");
       console.log("Sara connecting to Gemini Live:", modelName);
       let lastError;
-      for (const key of [...new Set([liveKey, backupKey].filter(Boolean))]) {
+      const liveKeys = [...new Set([liveKey, backupKey, thirdKey].filter(Boolean))];
+      const keyNames = ["primary", "secondary", "third"];
+      for (const [keyIndex, key] of liveKeys.entries()) {
         if (state.closed || state.mode !== "live") throw new Error("Voice session closed");
         const token = {};
         const controller = new AbortController();
@@ -771,9 +791,8 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
           });
           if (!current()) { try { session.close(); } catch {} throw new Error("Live session replaced"); }
           state.live = session;
-          const activeKey = key === liveKey ? "primary" : "secondary";
-          if (activeKey === "secondary") sendSwitchLog({ from: "primary", to: "secondary", stage: "Live Voice", reason: "Primary Live connection quota exhausted" });
-          sendSwitchLog({ from: state.liveActiveKey || "none", to: activeKey, stage: "Live Voice connection", reason: state.liveActiveKey ? "Voice session reconnected" : "Voice session connected" });
+          const activeKey = keyNames[keyIndex] || "third";
+          if (state.liveActiveKey !== activeKey) sendSwitchLog({ from: state.liveActiveKey || "none", to: activeKey });
           state.liveActiveKey = activeKey;
           state.sayFallbackNotice = false;
           trace("live-connected", null, "key=" + activeKey);
@@ -781,7 +800,7 @@ export function installVoice(client, { apiKey, textChannelId, liveModel = "gemin
         } catch (error) {
           lastError = error;
           if (state.liveToken === token) state.liveToken = undefined;
-          if (!isLiveQuotaError(error) || key === backupKey || !backupKey) throw error;
+          if (!isLiveQuotaError(error) || keyIndex === liveKeys.length - 1) throw error;
         } finally {
           if (state.liveAttemptAbort === controller) state.liveAttemptAbort = undefined;
         }
