@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { openLiveAttempt } from "./voice-live-session.mjs";
 
-export const CUE_DELAY_MS = 1500;
+export const CUE_DELAY_MS = 250;
 const PHRASE = "മ്മ്… ഒരു നിമിഷം.";
 const VERSION = "miyu-wait-v1";
 const PCM_RATE = 24000;
